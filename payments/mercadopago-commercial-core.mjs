@@ -50,6 +50,7 @@ export function verifyCommercialPayment({intent,subscription,invoice,payment,eve
  const check=verifyCommercialSubscription(intent,subscription);
  if(!check.ok||intent.stage!=='linked'||!intent.provider_subscription_id||!id(intent.payer_id)||check.payer_id!==id(intent.payer_id))return fail('subscription_mismatch');
  if(id(seller?.id)!==SELLER||seller.site_id!=='MLA'||!Array.isArray(seller.tags)||seller.tags.includes('test_user')||id(buyer?.id)!==id(intent.payer_id)||buyer.site_id!=='MLA'||!Array.isArray(buyer.tags)||buyer.tags.includes('test_user')||id(buyer.id)===SELLER)return fail('account_mismatch');
+ if(![subscription.payer_email,payment?.payer?.email,buyer?.email].some(v=>email(v)===email(intent.payer_email))||[subscription.payer_email,payment?.payer?.email,buyer?.email].some(v=>email(v)&&email(v)!==email(intent.payer_email)))return fail('payer_email_unverified');
  if(subscription.status!=='authorized')return fail('subscription_not_authorized');
  const paymentId=id(payment?.id),invoiceId=id(invoice?.id);
  if(!paymentId||!invoiceId||invoice.preapproval_id!==intent.provider_subscription_id||id(invoice.payment?.id)!==paymentId||invoice.payment?.status!=='approved'||invoice.currency_id!=='ARS'||minor(invoice.transaction_amount)!==intent.amount_minor)return fail('invoice_mismatch');
