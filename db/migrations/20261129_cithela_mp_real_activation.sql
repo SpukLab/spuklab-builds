@@ -56,3 +56,17 @@ begin
 end $fn$;
 revoke all on function public.cithela_mp_real_processing_snapshot(text,text),public.cithela_mp_real_activate(uuid,text,text,bigint,timestamptz,timestamptz,timestamptz,text) from public,anon,authenticated;
 grant execute on function public.cithela_mp_real_processing_snapshot(text,text),public.cithela_mp_real_activate(uuid,text,text,bigint,timestamptz,timestamptz,timestamptz,text) to service_role;
+
+create function public.cithela_mp_real_pilot_status(p_owner_user_id uuid)
+returns jsonb language plpgsql security definer set search_path='' as $fn$
+declare s cithela_private.cithela_mp_real_pilot_scope%rowtype; i cithela_private.cithela_mp_real_intents%rowtype; p cithela_private.cithela_mp_real_payments%rowtype; current_status text;
+begin
+ select x.* into s from cithela_private.cithela_mp_real_pilot_scope x join auth.users u on u.id=x.owner_user_id join public.cithela_tenant_memberships m on m.user_id=u.id and m.tenant_id=x.tenant_id and m.role='owner' join cithela_private.cithela_commercial_entitlements e on e.tenant_id=x.tenant_id and e.owner_user_id=u.id where x.owner_user_id=p_owner_user_id and u.email_confirmed_at is not null;
+ if not found then return jsonb_build_object('ok',false,'code','pilot_not_authorized');end if;
+ select * into i from cithela_private.cithela_mp_real_intents where tenant_id=s.tenant_id and owner_user_id=s.owner_user_id;
+ select * into p from cithela_private.cithela_mp_real_payments where intent_id=i.intent_id;
+ select status into current_status from cithela_private.cithela_commercial_entitlements where tenant_id=s.tenant_id;
+ return jsonb_build_object('ok',true,'tenant_id',s.tenant_id,'amount_minor',s.amount_minor,'terms_version',s.terms_version,'enabled',s.enabled,'stage',coalesce(i.stage,'not_started'),'paid',p.payment_id is not null,'period_end',p.period_end,'commercial_status',current_status);
+end $fn$;
+revoke all on function public.cithela_mp_real_pilot_status(uuid) from public,anon,authenticated;
+grant execute on function public.cithela_mp_real_pilot_status(uuid) to service_role;
