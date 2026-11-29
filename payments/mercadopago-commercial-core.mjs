@@ -57,5 +57,7 @@ export function verifyCommercialPayment({intent,subscription,invoice,payment,eve
  const approved=Date.parse(payment.date_approved),debit=Date.parse(invoice.debit_date),consented=Date.parse(intent.consented_at),received=Date.parse(event?.received_at);
  if(!Number.isFinite(approved)||!Number.isFinite(debit)||approved<consented||debit<consented-86400000||approved>received+300000||debit>approved+86400000)return fail('date_mismatch');
  if(!event||event.live_mode!==true||event.merchant_user_id!==SELLER||!String(event.event_id||'').startsWith('commercial_')||!Number.isFinite(received)||received<consented||!((event.topic==='payment'&&event.resource_id===paymentId)||(event.topic==='subscription_authorized_payment'&&event.resource_id===invoiceId)))return fail('signed_event_required');
- return {ok:true,code:'verified_commercial_payment',payment_id:paymentId,invoice_id:invoiceId,approved_at:payment.date_approved,debit_at:invoice.debit_date,amount_minor:intent.amount_minor,currency_id:'ARS'};
+ const end=Date.parse(subscription.next_payment_date);
+ if(!Number.isFinite(end)||end<=approved||end<=debit||end>debit+32*86400000)return fail('billing_period_unverified');
+ return {ok:true,code:'verified_commercial_payment',payment_id:paymentId,invoice_id:invoiceId,approved_at:payment.date_approved,debit_at:invoice.debit_date,period_end:subscription.next_payment_date,amount_minor:intent.amount_minor,currency_id:'ARS'};
 }
