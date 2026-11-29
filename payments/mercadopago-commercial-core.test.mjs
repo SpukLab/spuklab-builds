@@ -33,3 +33,21 @@ test('ambiguous POST never creates twice; recover only exact reference',async()=
 test('no activation proof without a bounded billing date',()=>{const f=fixture();delete f.subscription.next_payment_date;assert.equal(verifyCommercialPayment(f).code,'billing_period_unverified');});
 
 test('no activation without matching payer email evidence',()=>{const f=fixture();delete f.buyer.email;assert.equal(verifyCommercialPayment(f).code,'payer_email_unverified');});
+
+test('worker reconciles exact signed invoice; simulated events never activate',async()=>{
+ const {processRealPayment}=await import('./mercadopago-real-payment-worker.mjs');
+ const f=fixture();f.event.id=1;
+ let writes=0;
+ const args={snapshot:{ok:true,intent:f.intent,events:[f.event]},
+ get:async path=>{
+  if(path==='/users/me')return f.seller;
+  if(path==='/users/'+f.intent.payer_id)return f.buyer;
+  if(path==='/preapproval/sub-1')return f.subscription;
+  if(path==='/authorized_payments/search?payment_id=22')return {results:[f.invoice],paging:{total:1}};
+  if(path==='/authorized_payments/21')return f.invoice;
+  if(path==='/v1/payments/22')return f.payment;
+  throw Error('unexpected path');
+ },activate:async ({proof})=>{writes++;assert.equal(proof.payment_id,'22');return {ok:true,code:'activated'};}};
+ assert.equal((await processRealPayment(args)).code,'activated');
+ f.event.live_mode=false;assert.equal((await processRealPayment(args)).ok,false);assert.equal(writes,1);
+});
