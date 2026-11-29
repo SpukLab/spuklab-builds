@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>CITHELA · Preparación comercial</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,-apple-system,sans-serif;background:#f5f8f8;color:#172c31}
+body{margin:0;padding:24px}.wrap{max-width:600px;margin:30px auto}.panel{background:#fff;border:1px solid #dce5e4;border-radius:18px;padding:24px}
+h1{font-size:1.5rem}p{line-height:1.5}.muted{color:#52666a}.status{background:#edf5f4;border-radius:10px;padding:14px;white-space:pre-wrap}
+button,a{font:inherit}button{padding:12px 18px;border:0;border-radius:10px;background:#165c61;color:white}button:disabled{opacity:.45;cursor:not-allowed}
+a{color:#165c61}.warning{font-weight:600}
+#auth-access[hidden]{display:none}#auth-access{margin:14px 0;border:1px solid #d2e3df;border-radius:12px;padding:16px;background:#f7faf9}
+#auth-access label{display:block;margin:10px 0 5px;font-weight:600}#auth-access input{box-sizing:border-box;width:100%;padding:12px;border:1px solid #b7cbc7;border-radius:8px;font:inherit;min-height:44px}
+#auth-access button{margin:12px 8px 4px 0}#auth-access p{font-size:.92rem}
+</style></head><body><main class="wrap"><section class="panel">
+<h1>CITHELA · Contratación piloto</h1>
+<p class="muted">Piloto comercial restringido. Los pagos de esta pantalla son reales.</p>
+<p id="identity">Comprobando sesión…</p>
+<section id="auth-access" hidden><form id="login"><label for="email">Correo de CITHELA</label><input id="email" type="email" autocomplete="username" required><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" required><button>Ingresar</button></form></section>
+<p id="result" class="status" role="status" aria-live="polite">Esperando sesión.</p>
+<section id="offer" hidden><h2 id="price"></h2><p>Suscripción mensual con renovación automática. El primer cargo y los siguientes se realizan mediante Mercado Pago. Podés cancelar futuros cobros desde tu cuenta de Mercado Pago.</p><label><input type="checkbox" id="consent"> Acepto el importe mensual indicado y autorizo preparar el checkout real.</label><p><button id="prepare" disabled>Preparar checkout real</button></p><p><a id="pay" hidden target="_blank" rel="noopener noreferrer">Ir a Mercado Pago</a></p></section>
+<p><button id="verify" hidden>Comprobar pago existente</button></p><p><a href="./">Volver a CITHELA</a></p></section></main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js"></script>
+<script src="./commercial/auth-captcha.js?v=20261116-captcha-retry"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const client=window.supabase?.createClient(
+ 'https://mcqknmqhtmihegmifuka.supabase.co',
+ 'sb_publishable__QKhInQSZjLyncQsQoRJzw_dQuwf5jc');
+if(client)window.CithelaAuthCaptcha?.wrap(client);
+
+
+let state=null,busy=false;
+const money=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n/100);
+function sync(){ $('prepare').disabled=busy||!state?.checkout_enabled||!$('consent').checked; $('verify').disabled=busy; }
+async function status(action='status'){
+ if(busy)return;busy=true;sync();$('pay').hidden=true;
+ try{
+  const {data:{user},error:authError}=await client.auth.getUser();
+  if(authError||!user){$('auth-access').hidden=false;$('identity').textContent='Ingresá con el profesional autorizado.';return;}
+  $('auth-access').hidden=true;$('identity').textContent='Sesión verificada.';
+  const {data,error}=await client.functions.invoke('cithela-mp-real-status',{body:{action}});
+  if(error||!data?.ok){state=null;$('offer').hidden=true;$('verify').hidden=true;$('result').textContent='Esta cuenta no está autorizada para el piloto comercial.';return;}
+  state=data;$('offer').hidden=!data.checkout_enabled;$('price').textContent=money(data.amount_minor)+' por mes';
+  $('verify').hidden=data.stage!=='linked';
+  $('result').textContent=data.paid?'Pago conciliado. Suscripción activa hasta '+new Date(data.period_end).toLocaleDateString('es-AR')+'.':data.checkout_enabled?(data.stage==='linked'?'Checkout existente. Si ya pagaste, comprobá el pago antes de continuar.':'Cuenta autorizada. Todavía no hay pago confirmado.'):'Checkout bloqueado.';
+ }catch{$('result').textContent='No se pudo comprobar el estado. No realices otro pago.';}
+ finally{busy=false;sync();}
+}
+$('consent').addEventListener('change',sync);
+$('login').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;busy=true;try{const {error}=await client.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)throw Error('login');}catch{$('result').textContent='No se pudo iniciar sesión.';return;}finally{busy=false;$('password').value='';}await status();});
+$('prepare').addEventListener('click',async()=>{if(busy||!state?.checkout_enabled||!$('consent').checked)return;busy=true;sync();$('pay').hidden=true;try{const {data,error}=await client.functions.invoke('cithela-mp-real-checkout',{body:{tenantId:state.tenant_id,amountMinor:state.amount_minor,termsVersion:state.terms_version,consent:true}});if(error||!data?.ok)throw Error('checkout');if(data.checkout_url){const u=new URL(data.checkout_url);if(u.protocol!=='https:'||!['www.mercadopago.com.ar','mercadopago.com.ar','www.mercadopago.com','mercadopago.com'].includes(u.hostname)||u.username||u.password)throw Error('url');$('pay').href=u.href;$('pay').hidden=false;$('result').textContent='Checkout preparado. El pago todavía no fue verificado.';}else{$('result').textContent='Suscripción ya autorizada. Comprobá el pago existente.';}$('verify').hidden=false;}catch{$('result').textContent='No se pudo preparar o recuperar el checkout. No realices otro pago.';}finally{busy=false;sync();}});
+$('verify').addEventListener('click',()=>status('reconcile'));
+status();
+</script></body></html>
