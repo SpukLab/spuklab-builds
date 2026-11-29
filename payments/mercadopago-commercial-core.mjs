@@ -9,7 +9,7 @@ const url=x=>{try{const u=new URL(x);return u.protocol==='https:'&&!u.username&&
 const validIntent=i=>i?.mode==='production'&&i.collector_id===SELLER&&i.application_id===APP&&i.currency_id==='ARS'&&Number.isSafeInteger(i.amount_minor)&&i.amount_minor>0&&typeof i.external_reference==='string'&&/^cithela_prod_[a-f0-9]{32}$/.test(i.external_reference)&&!!email(i.payer_email)&&!email(i.payer_email).includes('@testuser.')&&Number.isFinite(Date.parse(i.consented_at));
 export function buildCommercialPreapproval(intent){
  if(!validIntent(intent)||intent.stage!=='claimed')return fail('invalid_commercial_intent');
- return {ok:true,body:{reason:'CITHELA — suscripción mensual',external_reference:intent.external_reference,payer_email:email(intent.payer_email),auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:intent.amount_minor/100,currency_id:'ARS'},back_url:'https://spuklab.github.io/spuklab-builds/cithela/mercado-pago-comercial.html',status:'pending'}};
+ return {ok:true,body:{reason:'CITHELA — suscripción mensual',external_reference:intent.external_reference,payer_email:email(intent.payer_email),auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:intent.amount_minor/100,currency_id:'ARS'},back_url:'https://spuklab.github.io/spuklab-builds/cithela/contratacion-piloto.html',status:'pending'}};
 }
 export function verifyCommercialSubscription(intent,sub){
  if(!validIntent(intent)||!subId(sub?.id)||String(sub.application_id)!==APP||id(sub.collector_id)!==SELLER||sub.external_reference!==intent.external_reference||sub.live_mode===false||
