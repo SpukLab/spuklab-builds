@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {APP,SELLER,buildCommercialPreapproval,prepareCommercialCheckout,verifyCommercialPayment} from './mercadopago-commercial-core.mjs';
 function fixture(){
  const intent={mode:'production',stage:'linked',collector_id:SELLER,application_id:APP,currency_id:'ARS',amount_minor:100000,external_reference:'cithela_prod_'+ 'a'.repeat(32),payer_email:'customer@example.invalid',payer_id:'90000001',provider_subscription_id:'sub-1',consented_at:'2026-11-29T14:00:00Z'};
- const subscription={id:'sub-1',application_id:APP,collector_id:SELLER,external_reference:intent.external_reference,payer_id:intent.payer_id,status:'authorized',auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:1000,currency_id:'ARS'}};
+ const subscription={id:'sub-1',application_id:APP,collector_id:SELLER,external_reference:intent.external_reference,payer_id:intent.payer_id,status:'authorized',next_payment_date:'2026-12-29T14:01:00Z',auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:1000,currency_id:'ARS'}};
  return {intent,subscription,invoice:{id:'21',preapproval_id:'sub-1',currency_id:'ARS',transaction_amount:'1000.00',debit_date:'2026-11-29T14:01:00Z',payment:{id:'22',status:'approved'}},payment:{id:'22',live_mode:true,status:'approved',status_detail:'accredited',collector_id:SELLER,payer:{id:intent.payer_id},currency_id:'ARS',transaction_amount:1000,transaction_amount_refunded:0,refunds:[],date_approved:'2026-11-29T14:01:00Z'},event:{event_id:'commercial_fixture',topic:'payment',resource_id:'22',live_mode:true,merchant_user_id:SELLER,received_at:'2026-11-29T14:01:02Z'},seller:{id:SELLER,site_id:'MLA',tags:['normal']},buyer:{id:intent.payer_id,site_id:'MLA',tags:['normal']}};
 }
 test('strict real payment proof requires matching subscription, invoice, payment and signed event',()=>{
@@ -29,3 +29,5 @@ test('ambiguous POST never creates twice; recover only exact reference',async()=
  assert.equal(posts,1);assert.equal(links,1);
  args.recover=async()=>({complete:false,results:[f.subscription]});assert.equal((await prepareCommercialCheckout(args)).code,'provider_outcome_pending');assert.equal(posts,1);
 });
+
+test('no activation proof without a bounded billing date',()=>{const f=fixture();delete f.subscription.next_payment_date;assert.equal(verifyCommercialPayment(f).code,'billing_period_unverified');});
