@@ -28,7 +28,7 @@ Deno.serve(async(req:Request)=>{
   if(merchant!==SELLER||!fields.tokenConfigured||!fields.secretConfigured||!fields.merchantConfigured)return fail(503,"commercial_config_missing");
   async function get(path:string,body?:object){
    const res=await fetch("https://api.mercadopago.com"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000),redirect:"error"});
-   if(!res.ok)throw Error("provider_unavailable");return await res.json();
+   if(!res.ok){console.info("cithela_real_checkout_provider",body?"create":path.startsWith("/preapproval/search?")?"search":"read",res.status);throw Error("provider_unavailable");}return await res.json();
   }
   async function rpc(name:string,args:Record<string,unknown>){
    const {data,error}=await db.rpc(name,args);if(error)throw Error("storage_unavailable");return data;
@@ -48,13 +48,13 @@ Deno.serve(async(req:Request)=>{
      if(!Array.isArray(page?.results)||!Number.isSafeInteger(page?.paging?.total)||page.paging.total<0)return {complete:false,results:[]};
      const n=Number(page.paging.total);if(total===null)total=n;if(total!==n)return {complete:false,results:[]};
      results.push(...page.results);
-     if(results.length>=n)return {complete:results.length===n,results:results.filter(s=>s.external_reference===reference)};
+     if(results.length>=n){const matches=results.filter(s=>s.external_reference===reference);console.info("cithela_real_checkout_recovery",JSON.stringify({complete:results.length===n,matches:matches.length}));return {complete:results.length===n,results:matches};}
      if(page.results.length!==100)return {complete:false,results:[]};
     }
     return {complete:false,results:[]};
    },
    link:(_intent:unknown,proof:{subscription_id:string;payer_id:string|null})=>rpc("cithela_mp_real_link",{p_intent_id:intent.intent_id,p_owner_user_id:user.id,p_subscription_id:proof.subscription_id,p_payer_id:proof.payer_id})
   });
-  return reply(result.ok?200:409,result);
- }catch{return fail(503,"checkout_unavailable");}
+  console.info("cithela_real_checkout_result","code" in result?result.code:"unknown");return reply(result.ok?200:409,result);
+ }catch(error){console.info("cithela_real_checkout_failed",error instanceof Error&&["provider_unavailable","storage_unavailable"].includes(error.message)?error.message:"unexpected");return fail(503,"checkout_unavailable");}
 });
