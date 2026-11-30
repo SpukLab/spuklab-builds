@@ -175,6 +175,10 @@ nav{background:var(--white);border-bottom:var(--line);padding:0 20px;height:56px
 .cloud-wa-filters button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .tab{font-size:.78rem;font-weight:500;padding:14px 14px;background:none;border:none;border-bottom:2px solid transparent;color:var(--ink3);cursor:pointer;white-space:nowrap;transition:all .18s;}
 .tab.on{color:var(--teal);border-bottom-color:var(--teal);font-weight:600;}
+#professional-open-personal[hidden],#personal-workspace-tabs[hidden],#personal-return-professional[hidden]{display:none!important}
+#professional-open-personal,#personal-return-professional{min-height:44px}
+#personal-current-tab{cursor:default}
+#personal-tabs{justify-content:flex-start}
 .tab-icon{width:17px;height:17px;vertical-align:-3px;margin-right:5px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
 .pane{display:none;padding:22px 20px;flex:1;overflow-y:auto;}
 .pane.on{display:block;}
@@ -800,12 +804,10 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       </div>
     </section>
   </div>
-  <div id="professional-personal-entry" hidden style="padding:4px 16px 8px;text-align:right;">
-    <button class="mb ghost" id="professional-open-personal" type="button" onclick="professionalOpenPersonalAppointments()">Mis turnos</button>
-  </div>
   <div class="professional-tabbar">
   <div class="tabs" id="professional-tabs" aria-label="Secciones profesionales">
     <button class="tab on" id="medico-tab-agenda" onclick="tab('medico','agenda',this)"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 15h3M8 18h7"/></svg>Agenda</button>
+    <button class="tab" id="professional-open-personal" type="button" hidden onclick="professionalOpenPersonalAppointments()">Mis turnos</button>
     <button class="tab js-person-plural" id="medico-tab-personas" onclick="tab('medico','pacientes',this)">Pacientes</button>
     <button class="tab" id="medico-tab-nuevo" onclick="tab('medico','nuevo',this)">+ Turno</button>
     <button class="tab" id="cloud-wa-tab" type="button" style="display:none;" onclick="tab('medico','mensajes',this)" aria-label="Mensajes WhatsApp">Mensajes</button>
@@ -1388,8 +1390,13 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       <button class="nav-out" onclick="logout()">Salir</button>
     </div>
   </nav>
+  <div id="personal-workspace-tabs" class="professional-tabbar" hidden>
+    <div class="tabs" id="personal-tabs" aria-label="Espacios de mi cuenta">
+      <button class="tab" id="personal-return-professional" type="button" hidden onclick="personalReturnToProfessional()">Volver a mi agenda</button>
+      <span class="tab on" id="personal-current-tab" aria-current="page">Mis turnos</span>
+    </div>
+  </div>
   <div class="patient-portal-content">
-    <button class="mb ghost" id="personal-return-professional" type="button" hidden style="margin-bottom:14px;" onclick="personalReturnToProfessional()">Volver a mi agenda</button>
     <h2 style="font-size:1.35rem;margin-bottom:5px;">Mis turnos</h2>
     <p class="contact-note" id="patient-cloud-identity"></p>
     <details id="patient-enroll-panel" class="patient-shared-panel" hidden style="margin:12px 0;">
@@ -2897,6 +2904,7 @@ function clearPersonalWorkspace(){
   const list=$('patient-cloud-list');if(list)list.replaceChildren();
   const identity=$('patient-cloud-identity');if(identity)identity.textContent='';
   const back=$('personal-return-professional');if(back)back.hidden=true;
+  const personalTabs=$('personal-workspace-tabs');if(personalTabs)personalTabs.hidden=true;
   const enroll=$('patient-enroll-panel');if(enroll)enroll.hidden=true;
   for(const id of ['patient-enroll-phone','patient-enroll-code','patient-enroll-message']){const field=$(id);if(field){if('value' in field)field.value='';else field.textContent='';}}
 }
@@ -2919,6 +2927,7 @@ async function professionalOpenPersonalAppointments(){
       identity:current.phone?'phone:'+current.phone:'email:'+String(current.email||'').toLowerCase(),
       nombre:result.profiles?.[0]?.name||''};
     setRole('paciente');goPac();
+    window.scrollTo(0,0);
     $('patient-cloud-identity').textContent=me.phone||me.email||'Cuenta verificada';
     renderPatientPortalCards();
   }catch(err){toast(patientActionErrorMessage(err?.message),4600);}
@@ -2936,6 +2945,8 @@ async function personalReturnToProfessional(){
     clearPersonalWorkspace();
     me={role:'medico',nombre:(session.email||'Profesional').split('@')[0],cloud:true};
     setRole('medico');goMed();
+    tab('medico','agenda',$('medico-tab-agenda'));
+    window.scrollTo(0,0);
   }catch(err){toast(err?.message||'No se pudo volver a la agenda',4600);}
   finally{button.disabled=false;}
 }
@@ -4284,6 +4295,8 @@ function goPac(){
     scr('patient-cloud');
     const back=$('personal-return-professional');
     if(back){back.hidden=!(personalWorkspaceUserId&&CithelaCloud.state().userId===personalWorkspaceUserId);back.textContent=window.CithelaUiLocale?.get()==='en'?'Back to my schedule':'Volver a mi agenda';}
+    const personalTabs=$('personal-workspace-tabs');if(personalTabs)personalTabs.hidden=!back||back.hidden;
+    const personalCurrent=$('personal-current-tab');if(personalCurrent)personalCurrent.textContent=window.CithelaUiLocale?.get()==='en'?'My appointments':'Mis turnos';
     renderPatientEnroll();
     patientRefreshPortal();
     return;
@@ -4305,7 +4318,8 @@ function updateProfessionalTabArrow(){
   arrow.hidden=max<4;
   const end=tabs.scrollLeft>=max-6;
   arrow.textContent=end?'‹':'›';
-  arrow.setAttribute('aria-label',end?'Volver a Agenda y Personas':'Ver Mensajes y Ajustes');
+  const en=window.CithelaUiLocale?.get()==='en';
+  arrow.setAttribute('aria-label',en?(end?'Previous sections':'More sections'):(end?'Ver secciones anteriores':'Ver más secciones'));
 }
 function tab(sc,id,btn){
   const pfx=`p-${sc}-`;
@@ -4431,6 +4445,7 @@ function setCithelaUiLanguage(locale){
   const personalButton=$('professional-open-personal'),back=$('personal-return-professional');
   if(personalButton)personalButton.textContent=locale==='en'?'My appointments':'Mis turnos';
   if(back)back.textContent=locale==='en'?'Back to my schedule':'Volver a mi agenda';
+  const personalCurrent=$('personal-current-tab');if(personalCurrent)personalCurrent.textContent=locale==='en'?'My appointments':'Mis turnos';
   // Weekly day initials and relative dates require a fresh render, no data writes.
   if(typeof me!=='undefined'&&me?.role==='medico'&&typeof renderCal==='function'){
     renderCal('med');
@@ -4566,9 +4581,8 @@ function applyAgendaFoldsMode(active){
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
-  const personalEntry=$('professional-personal-entry'),personalButton=$('professional-open-personal');
-  if(personalEntry)personalEntry.hidden=!(active&&s.userId);
-  if(personalButton)personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My appointments':'Mis turnos';
+  const personalButton=$('professional-open-personal');
+  if(personalButton){personalButton.hidden=!(active&&s.userId);personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My appointments':'Mis turnos';}
   applyAgendaFoldsMode(active);
   updateHealthShortcut(active,tenant,s.membership?.role);
   renderLocalDemoKeySection();
