@@ -55,6 +55,6 @@ Deno.serve(async(req:Request)=>{
    },
    link:(_intent:unknown,proof:{subscription_id:string;payer_id:string|null})=>rpc("cithela_mp_real_link",{p_intent_id:intent.intent_id,p_owner_user_id:user.id,p_subscription_id:proof.subscription_id,p_payer_id:proof.payer_id})
   });
-  console.info("cithela_real_checkout_result","code" in result?result.code:"unknown");return reply(result.ok?200:409,result);
+  console.info("cithela_real_checkout_result","code" in result?result.code:"unknown","failed_checks" in result?JSON.stringify(result.failed_checks):"[]");return reply(result.ok?200:409,result);
  }catch(error){console.info("cithela_real_checkout_failed",error instanceof Error&&["provider_unavailable","storage_unavailable"].includes(error.message)?error.message:"unexpected");return fail(503,"checkout_unavailable");}
 });

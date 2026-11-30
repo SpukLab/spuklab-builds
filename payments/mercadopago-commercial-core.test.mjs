@@ -51,3 +51,5 @@ test('worker reconciles exact signed invoice; simulated events never activate',a
  assert.equal((await processRealPayment(args)).code,'activated');
  f.event.live_mode=false;assert.equal((await processRealPayment(args)).ok,false);assert.equal(writes,1);
 });
+
+test('mismatch diagnostics contain only failing field names and retain strict rejection',async()=>{const {verifyCommercialSubscription}=await import('./mercadopago-commercial-core.mjs');const f=fixture();f.subscription.payer_email='';f.subscription.application_id='wrong';const out=verifyCommercialSubscription(f.intent,f.subscription);assert.equal(out.ok,false);assert.deepEqual(out.failed_checks,['application','payer_email']);assert.equal(JSON.stringify(out).includes(f.intent.payer_email),false);});
