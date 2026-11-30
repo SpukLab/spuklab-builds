@@ -1,5 +1,6 @@
 import {createClient} from "npm:@supabase/supabase-js@2.117.2";
 import {handleCommercialWebhook} from "../../payments/mercadopago-commercial-webhook.mjs";
+import {reconcileRealPayment} from "../shared/cithela-mp-real-reconcile.ts";
 const env=(name:string)=>Deno.env.get(name)?.trim()||"";
 Deno.serve(async(req:Request)=>{
  let key=env("SUPABASE_SERVICE_ROLE_KEY");
@@ -17,7 +18,13 @@ Deno.serve(async(req:Request)=>{
     p_live_mode:event.liveMode,p_occurred_at:event.occurredAt
    });
    if(error)throw Error("storage_unavailable");
-   if(data?.ok)console.info("cithela_mp_commercial_inbox",event.liveMode?"live_received":"diagnostic_received");
+   if(data?.ok){
+    console.info("cithela_mp_commercial_inbox",event.liveMode?"live_received":"diagnostic_received");
+    if(event.liveMode===true&&["payment","subscription_authorized_payment"].includes(event.topic)&&env("CITHELA_MP_REAL_PILOT_ENABLED")==="true"){
+     const runtime=(globalThis as unknown as {EdgeRuntime?:{waitUntil:(p:Promise<unknown>)=>void}}).EdgeRuntime;
+     if(runtime?.waitUntil)runtime.waitUntil(reconcileRealPayment(db,event.topic,event.resourceId).then(result=>{console.info("cithela_mp_real_reconcile",result?.ok?"processed":"pending");}).catch(()=>{console.info("cithela_mp_real_reconcile","pending");}));
+    }
+   }
    return data;
   }
  });
