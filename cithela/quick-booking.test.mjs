@@ -104,7 +104,17 @@ test('WhatsApp keeps manually selectable notices while default follows status',(
   assert.deepEqual(kinds('confirmado','appt-1').map(([key])=>key),['confirmed','rescheduled','reminder']);
   assert.deepEqual(kinds('cancelado','appt-1').map(([key])=>key),['cancelled']);
   const open=section('function cloudOpenWhatsApp(id,preset){','function refreshCloudWhatsAppDraft(){');
-  assert.match(open,/const kind=kinds\.some\(\(\[k\]\)=>k===preset\)\?preset:kinds\[0\]\[0\]/);
+  // Exercise the actual default/preset selection, including verified same-session reschedules.
+  const selection=open.slice(open.indexOf('  const suggested='),open.indexOf('  cloudWhatsAppDraft='));
+  const choose=new Function('kinds','preset','raw','CithelaCloud','recentCloudReschedule',selection+'\nreturn kind;');
+  const pick=(status,preset,recent)=>choose(kinds(status,'appt-1'),preset,{}, {state:()=>({})},()=>recent);
+  assert.equal(pick('pendiente',undefined,false),'booking');
+  assert.equal(pick('confirmado',undefined,false),'confirmed');
+  assert.equal(pick('pendiente',undefined,true),'rescheduled');
+  assert.equal(pick('confirmado',undefined,true),'rescheduled');
+  assert.equal(pick('pendiente','reminder',true),'reminder');
+  assert.equal(pick('pendiente','booking',true),'booking');
+  assert.equal(pick('cancelado',undefined,true),'cancelled');
   assert.match(open,/kinds\.map\(\(\[value,label\]\)=>/);
   assert.doesNotMatch(open,/t\.estado==='pendiente'\?'':/);
 });

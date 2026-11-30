@@ -535,6 +535,10 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 .professional-brand-copy{flex:1;min-width:0;}
 .professional-brand .nb1{display:block;font-size:1.04rem;line-height:1.2;letter-spacing:.005em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;}
 .professional-brand .nb2{font-size:.69rem;line-height:1.45;color:var(--ink3);}
+.personal-account-link{display:block;max-width:100%;padding:5px 0;min-height:32px;border:0;background:none;text-align:left;color:var(--teal2);font:inherit;font-size:.68rem;font-weight:600;line-height:1.2;cursor:pointer;text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:normal}
+.personal-account-link:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+#professional-open-personal[hidden],#professional-account-subtitle[hidden]{display:none!important}
+@media(max-width:360px){.personal-account-link{font-size:.63rem}}
 .patient-workspace .tenant-card-head{gap:14px;min-height:64px;margin-bottom:16px;}
 .patient-workspace .tenant-card-logo,.patient-workspace .tenant-card-fallback{width:64px;height:64px;flex:none;border-radius:12px;}
 .patient-workspace .tenant-card-logo{padding:4px;object-fit:contain;background:#fff;}
@@ -767,7 +771,8 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       <img id="professional-tenant-logo" class="tenant-nav-logo" alt="" loading="lazy">
       <div class="professional-brand-copy">
         <span class="nb1" id="professional-business-name">Agenda profesional</span>
-        <span class="nb2">Agenda con CITHELA</span>
+        <span class="nb2" id="professional-account-subtitle">Agenda con CITHELA</span>
+        <button class="personal-account-link" id="professional-open-personal" type="button" hidden onclick="professionalOpenPersonalAppointments()">Mis turnos personales</button>
       </div>
     </div>
     <div class="professional-nav-actions">
@@ -799,9 +804,6 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
         <a class="cithela-booking-shortcut__link" id="professional-share-qr" href="./compartir.html" aria-label="Abrir enlace público, QR y configuración de reservas">QR / configurar</a>
       </div>
     </section>
-  </div>
-  <div id="professional-personal-entry" hidden style="padding:4px 16px 8px;text-align:right;">
-    <button class="mb ghost" id="professional-open-personal" type="button" onclick="professionalOpenPersonalAppointments()">Mis turnos</button>
   </div>
   <div class="professional-tabbar">
   <div class="tabs" id="professional-tabs" aria-label="Secciones profesionales">
@@ -2919,6 +2921,7 @@ async function professionalOpenPersonalAppointments(){
       identity:current.phone?'phone:'+current.phone:'email:'+String(current.email||'').toLowerCase(),
       nombre:result.profiles?.[0]?.name||''};
     setRole('paciente');goPac();
+    window.scrollTo(0,0);
     $('patient-cloud-identity').textContent=me.phone||me.email||'Cuenta verificada';
     renderPatientPortalCards();
   }catch(err){toast(patientActionErrorMessage(err?.message),4600);}
@@ -2936,6 +2939,8 @@ async function personalReturnToProfessional(){
     clearPersonalWorkspace();
     me={role:'medico',nombre:(session.email||'Profesional').split('@')[0],cloud:true};
     setRole('medico');goMed();
+    tab('medico','agenda',$('medico-tab-agenda'));
+    window.scrollTo(0,0);
   }catch(err){toast(err?.message||'No se pudo volver a la agenda',4600);}
   finally{button.disabled=false;}
 }
@@ -4429,7 +4434,7 @@ function setCithelaUiLanguage(locale){
   window.CithelaUiLocale?.set(locale);
   syncCithelaUiLanguageButtons();
   const personalButton=$('professional-open-personal'),back=$('personal-return-professional');
-  if(personalButton)personalButton.textContent=locale==='en'?'My appointments':'Mis turnos';
+  if(personalButton)personalButton.textContent=locale==='en'?'My personal appointments':'Mis turnos personales';
   if(back)back.textContent=locale==='en'?'Back to my schedule':'Volver a mi agenda';
   // Weekly day initials and relative dates require a fresh render, no data writes.
   if(typeof me!=='undefined'&&me?.role==='medico'&&typeof renderCal==='function'){
@@ -4566,9 +4571,9 @@ function applyAgendaFoldsMode(active){
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
-  const personalEntry=$('professional-personal-entry'),personalButton=$('professional-open-personal');
-  if(personalEntry)personalEntry.hidden=!(active&&s.userId);
-  if(personalButton)personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My appointments':'Mis turnos';
+  const personalButton=$('professional-open-personal'),accountSubtitle=$('professional-account-subtitle');
+  if(personalButton){personalButton.hidden=!(active&&s.userId);personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My personal appointments':'Mis turnos personales';}
+  if(accountSubtitle)accountSubtitle.hidden=!!(active&&s.userId);
   applyAgendaFoldsMode(active);
   updateHealthShortcut(active,tenant,s.membership?.role);
   renderLocalDemoKeySection();
@@ -5245,6 +5250,16 @@ async function cloudMarkOutcome(id,outcome){
 }
 
 let cloudWhatsAppDraft=null;
+const cloudRescheduledNotices=new Map();
+function rememberCloudReschedule(state,raw,previousStartsAt){
+  if(!state?.userId||!state?.tenant?.id||!raw?.id||!raw.starts_at)return;
+  if(cloudRescheduledNotices.size>=100)cloudRescheduledNotices.delete(cloudRescheduledNotices.keys().next().value);
+  cloudRescheduledNotices.set(raw.id,{actor:state.userId,tenantId:state.tenant.id,rowVersion:Number(raw.row_version),startsAt:raw.starts_at,previousStartsAt});
+}
+function recentCloudReschedule(raw,state){
+  const item=raw&&cloudRescheduledNotices.get(raw.id);
+  return item&&item.actor===state?.userId&&item.tenantId===state?.tenant?.id&&item.rowVersion===Number(raw.row_version)&&item.startsAt===raw.starts_at?item:null;
+}
 function cloudWhatsAppKinds(status,id){
   const a=id?cloudAppointmentRaw(id):null;
   const extra=a?.deposit_status==='requested'&&Number(a?.deposit_amount_minor)>0
@@ -5282,9 +5297,14 @@ function cloudWhatsAppContent(t,pac,kind){
     body='Recibimos tu solicitud de turno para el '+when+'. Está pendiente de confirmación.';
   else if(kind==='confirmed')
     body='Tu turno está confirmado para el '+when+'.';
-  else if(kind==='rescheduled')
-    body='Tu turno quedó reprogramado para el '+when+
-      '. Estado actual: '+(t.estado==='confirmado'?'confirmado':'pendiente de confirmación')+'.';
+  else if(kind==='rescheduled'){
+    const recent=recentCloudReschedule(cloudAppointmentRaw(t.id),s);
+    const previous=recent?.previousStartsAt?cloudLocalParts(recent.previousStartsAt,s.tenant.timezone):null;
+    const old=previous?whatsappAppointmentDateTime(previous):'';
+    body='Tu turno fue reprogramado.\n'+(old?'Horario anterior: '+old+'.\n':'')+
+      'Nuevo horario: '+when+'.\n'+(t.estado==='confirmado'?'Tu turno está confirmado.':'El turno queda pendiente de confirmación.');
+    return hello+body+'\n\nSi necesitás otro cambio, respondé por este WhatsApp.';
+  }
   else if(kind==='cancelled')
     body='El turno del '+when+' quedó cancelado. Podés solicitar otro desde CITHELA.';
   else if(kind==='deposit'){
@@ -5321,7 +5341,8 @@ function cloudOpenWhatsApp(id,preset){
   if(!kinds.length){toast('No hay avisos disponibles para este estado');return;}
   // Select the notice grounded in the current status. Do not require patients
   // or operators to guess whether a new booking has been rescheduled.
-  const kind=kinds.some(([k])=>k===preset)?preset:kinds[0][0];
+  const suggested=recentCloudReschedule(raw,CithelaCloud.state())?'rescheduled':kinds[0][0];
+  const kind=kinds.some(([k])=>k===preset)?preset:kinds.some(([k])=>k===suggested)?suggested:kinds[0][0];
   cloudWhatsAppDraft={
     id:t.id,tenantId:CithelaCloud.state().tenant.id,
     rowVersion:Number(raw.row_version),startsAt:raw.starts_at,
@@ -5502,12 +5523,13 @@ async function confirmReprogram(){
     const s=CithelaCloud.state();
     const current=cloudLocalParts(t.starts_at,s.tenant.timezone);
     if(current.fecha===fecha&&current.hora===hora){toast('Elegí un horario diferente');return;}
+    const startsAt=zonedLocalToIso(fecha,hora,s.tenant.timezone);
     try{
       const r=await CithelaCloud.reservation({
         tenantId:s.tenant.id,requestId:cloudRequestId('agenda-reschedule'),
         command:'appointment.reschedule',
         payload:{id:t.id,expected_version:Number(t.row_version),
-          starts_at:zonedLocalToIso(fecha,hora,s.tenant.timezone)}
+          starts_at:startsAt}
       });
       if(!r?.ok)throw Error(r?.code||'No se pudo reprogramar');
       ++cloudReprogRequest;
@@ -5518,7 +5540,15 @@ async function confirmReprogram(){
       selDate=fecha;
       await CithelaCloud.refresh();
       renderCal('med');renderStats();renderAgenda();
-      toast('Turno reprogramado. Prepará el aviso por WhatsApp desde la agenda.');
+      const refreshed=CithelaCloud.state(),updated=cloudAppointmentRaw(t.id);
+      if(professionalCloudReady()&&refreshed.userId===s.userId&&refreshed.tenant?.id===s.tenant.id&&
+         updated&&new Date(updated.starts_at).getTime()===new Date(startsAt).getTime()&&Number(updated.row_version)>Number(t.row_version)){
+        rememberCloudReschedule(refreshed,updated,t.starts_at);
+        if(validPhone(cloudPersonById(updated.person_id)?.tel||'')){
+          cloudOpenWhatsApp(t.id,'rescheduled');
+          toast('Turno reprogramado. Revisá el aviso antes de enviarlo.');
+        }else toast('Turno reprogramado. La ficha no tiene un WhatsApp válido.');
+      }else toast('Turno reprogramado. Actualizá la agenda antes de preparar el aviso.');
     }catch(err){
       if(err?.message==='stale_write'){
         await CithelaCloud.refresh();closeM('m-reprogram');
