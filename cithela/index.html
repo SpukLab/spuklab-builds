@@ -5517,10 +5517,13 @@ async function cloudPrivateBookingInvite(personId,revoke=false){
   if(!el||!btn||!rev||btn.disabled)return;
   const tenantId=CithelaCloud.state().tenant?.id,request=cloudFichaRequest;
   if(!tenantId)return;
-  btn.disabled=rev.disabled=true;el.replaceChildren();
+  const en=window.CithelaUiLocale?.get()==='en';
+  const stillHere=()=>request===cloudFichaRequest&&professionalCloudReady()&&CithelaCloud.state().tenant?.id===tenantId&&el.isConnected;
+  btn.disabled=rev.disabled=true;el.textContent=en?'Preparing invitation…':'Preparando invitación…';
   try{
     const r=await CithelaCloud.issueBookingInvite({tenantId,personId,revoke});
     if(request!==cloudFichaRequest||!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId||!el.isConnected)return;
+    el.replaceChildren();
     rev.hidden=revoke;rev.style.display=revoke?'none':'';
     if(revoke){el.textContent=window.CithelaUiLocale?.get()==='en'?'Invitation revoked.':'Invitación revocada.';return;}
     if(!/^[a-f0-9]{64}$/.test(r.token)||!/^\+[1-9][0-9]{7,14}$/.test(r.phone))throw Error('invalid_invite');
@@ -5528,12 +5531,30 @@ async function cloudPrivateBookingInvite(personId,revoke=false){
     const share=document.createElement('button');share.type='button';share.className='btn-main soft';share.textContent=window.CithelaUiLocale?.get()==='en'?'Open WhatsApp':'Abrir WhatsApp';
     share.addEventListener('click',()=>{
       if(request!==cloudFichaRequest||!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId)return;
-      openWhatsAppMessage(r.phone.replace(/^\+/,''),window.CithelaUiLocale?.get()==='en'?'Hello. Book your appointment using this personal CITHELA link: '+link.href+' (valid for 48 hours, single use, do not share).':'Hola. Elegí tu turno con este enlace personal de CITHELA: '+link.href+' (válido durante 48 horas, una sola reserva, no lo compartas).');
+      openWhatsAppMessage(r.phone.replace(/^\+/,''),window.CithelaUiLocale?.get()==='en'?'Hello! Book your appointment without signing in.\n\n'+link.href+'\n\nPersonal link · valid for 48 hours. Do not share.':'¡Hola! Elegí tu turno sin iniciar sesión.\n\n'+link.href+'\n\nEnlace personal · válido por 48 h. No lo compartas.');
     });
-    const note=document.createElement('p');note.className='contact-note';note.textContent=window.CithelaUiLocale?.get()==='en'?'Valid for 48 hours and one booking. Check the recipient before sending. A new link invalidates the previous one.':'Válido durante 48 horas, para una sola reserva. Revisá el destinatario antes de enviar. Generar otro enlace invalida el anterior.';
+    const note=document.createElement('p');note.className='contact-note';note.textContent=en?'48 hours · One booking. Verify the recipient. A new link replaces the previous one.':'48 h · Una reserva. Verificá el destinatario. Un enlace nuevo reemplaza al anterior.';
     el.append(note,share);
   }catch(e){
-    if(el.isConnected&&request===cloudFichaRequest)el.textContent=({invalid_phone:'Guardá un WhatsApp válido en la ficha.',not_available:'La agenda debe estar habilitada.',rate_limited:'Límite de invitaciones alcanzado.'})[e?.message]||'No se pudo preparar la invitación.';
+    if(!stillHere())return;
+    const code=String(e?.message||'');
+    const errors=en?{
+      invalid_phone:'Save a valid WhatsApp number first.',not_available:'Online booking must be enabled.',
+      rate_limited:'Hourly invitation limit reached. Try again later.',forbidden:'Your account cannot issue invitations.',
+      invalid_invite:'The link could not be prepared. Check its status before retrying.'
+    }:{
+      invalid_phone:'Guardá un WhatsApp válido en la ficha.',not_available:'La agenda online debe estar habilitada.',
+      rate_limited:'Límite de invitaciones por hora alcanzado. Reintentá más tarde.',forbidden:'Tu cuenta no tiene permiso para generar invitaciones.',
+      invalid_invite:'No se pudo preparar el enlace. Verificá su estado antes de reintentar.'
+    };
+    let message=errors[code]||(en?'Could not confirm the operation. Check your connection and try again.':'No se pudo confirmar la operación. Revisá la conexión y reintentá.');
+    try{
+      const status=await CithelaCloud.bookingInviteStatus({tenantId,personId});
+      if(!stillHere())return;
+      rev.hidden=!status.active;rev.style.display=status.active?'':'none';
+      if(status.active&&code!=='rate_limited')message+=' '+(en?'An invitation is still active. You can revoke it.':'Hay una invitación activa. Podés revocarla.');
+    }catch{}
+    if(stillHere())el.textContent=message;
   }finally{if(btn.isConnected){btn.disabled=rev.disabled=false;}}
 }
 async function cloudIssuePhoneInvite(personId){
