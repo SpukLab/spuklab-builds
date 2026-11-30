@@ -16,6 +16,11 @@ const assert=require('node:assert/strict');
      let session={user,access_token:'qa'},callback;
      const profile={tenant_id:other,person_id:'00000000-0000-4000-8000-000000000004',tenant_name:'Consultorio personal QA',name:'Paciente QA',timezone:'America/Argentina/Buenos_Aires',brand_theme:'sage',appointments:[]};
      const data={cithela_tenant_memberships:mode==='patient'?[]:[{tenant_id:own,role:'owner'}],cithela_tenants:{id:own,display_name:'Establecimiento propio QA',timezone:'America/Argentina/Buenos_Aires',status:'active',brand_theme:'sage'},cithela_people:[{id:'00000000-0000-4000-8000-000000000005',display_name:'Cliente privado QA'}]};
+     const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+     const appt='00000000-0000-4000-8000-000000000006';
+     data.cithela_people[0].phone_e164='+12025550101';
+     data.cithela_appointments=mode==='dual'?[{id:appt,person_id:data.cithela_people[0].id,service_id:'00000000-0000-4000-8000-000000000007',resource_id:'00000000-0000-4000-8000-000000000008',starts_at:date+'T17:30:00.000Z',ends_at:date+'T18:00:00.000Z',status:'pending',service_name:'Consulta QA',duration_min:30,resource_name:'Profesional QA',row_version:1}]:[];
+     window.__qaApptId=appt;
      const query=table=>{
       const result={data:data[table]??[],error:null};
       const q={select:()=>q,order:()=>q,eq:()=>q,limit:()=>q,single:()=>Promise.resolve(result),then:(yes,no)=>Promise.resolve(result).then(yes,no)};
@@ -26,7 +31,12 @@ const assert=require('node:assert/strict');
      window.supabase={createClient:()=>({
       auth:{onAuthStateChange:f=>{callback=f;return {data:{subscription:{unsubscribe(){}}}}},getSession:async()=>({data:{session},error:null}),getUser:async()=>({data:{user:session?.user},error:null}),signOut:async()=>{window.__qaSignOutCalls++;session=null;callback?.('SIGNED_OUT',null);return {error:null}}},
       from:query,channel:()=>{const ch={on:()=>ch,subscribe:()=>ch};return ch},removeChannel:async()=>{},
-      rpc:async(name)=>{
+      rpc:async(name,args)=>{
+       if(name==='cithela_availability_query')return {data:{ok:true,slots:['10:15','11:00']},error:null};
+       if(name==='cithela_reservation_command'&&args.p_command==='appointment.reschedule'){
+        const a=data.cithela_appointments[0];a.starts_at=args.p_payload.starts_at;a.ends_at=new Date(Date.parse(a.starts_at)+1800000).toISOString();a.row_version++;
+        return {data:{ok:true},error:null};
+       }
        if(name==='cithela_patient_portal'){window.__qaPortalCalls++;const response={ok:true,profiles:mode==='empty'?[]:[profile]};if(window.__qaPortalDelay)await new Promise(r=>setTimeout(r,window.__qaPortalDelay));return {data:response,error:null};}
        return {data:{ok:true},error:null};
       }
@@ -39,6 +49,28 @@ const assert=require('node:assert/strict');
      assert.equal(await page.locator('#personal-return-professional').isVisible(),false);
     }else{
      await page.waitForSelector('#screen-medico.active',{timeout:20000});
+     assert.equal(await page.locator('#professional-brand #professional-open-personal').count(),1);
+     assert.equal(await page.locator('#professional-tabs > button').count(),5);
+     assert.equal(await page.locator('#professional-personal-entry').count(),0);
+     if(mode==='dual'){
+      await page.evaluate(()=>cloudOpenReprogram(window.__qaApptId));
+      await page.waitForFunction(()=>cloudReprogSlots.includes('10:15'));
+      await page.evaluate(async()=>{pickReprogSlot('10:15');await confirmReprogram()});
+      await page.waitForSelector('#m-whatsapp.on');
+      assert.equal(await page.locator('#wa-draft-kind').inputValue(),'rescheduled');
+      const message=await page.locator('#wa-draft-text').inputValue();
+      assert.match(message,/Tu turno fue reprogramado/);
+      assert.match(message,/Horario anterior: .*14:30/);
+      assert.match(message,/Nuevo horario: .*10:15/);
+      assert.match(message,/pendiente de confirmación/);
+      assert.doesNotMatch(message,/Recibimos tu solicitud/);
+      await page.evaluate(()=>{closeCloudWhatsAppDraft();cloudOpenWhatsApp(window.__qaApptId)});
+      assert.equal(await page.locator('#wa-draft-kind').inputValue(),'rescheduled');
+      await page.evaluate(()=>{closeCloudWhatsAppDraft();cloudOpenWhatsApp(window.__qaApptId,'reminder')});
+      assert.equal(await page.locator('#wa-draft-kind').inputValue(),'reminder');
+      await page.evaluate(()=>closeCloudWhatsAppDraft());
+      console.log('PASS automatic reschedule notice '+name);
+     }
      await page.locator('#professional-open-personal').click();
      await page.waitForSelector('#screen-patient-cloud.active');
      if(mode==='dual'){
