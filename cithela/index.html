@@ -2902,6 +2902,8 @@ async function professionalOpenPersonalAppointments(){
       identity:current.phone?'phone:'+current.phone:'email:'+String(current.email||'').toLowerCase(),
       nombre:result.profiles?.[0]?.name||''};
     setRole('paciente');goPac();
+    $('patient-cloud-identity').textContent=me.phone||me.email||'Cuenta verificada';
+    renderPatientPortalCards();
   }catch(err){toast(patientActionErrorMessage(err?.message),4600);}
   finally{button.disabled=false;}
 }
@@ -3742,7 +3744,7 @@ function renderPatientPortalCards(){
   // each establishment keeps its own scoped palette in its workspace card.
   applyCithelaTheme(singleTenant?profiles[0].brand_theme:'sage');
   if(!profiles.length){
-    el.innerHTML=personalWorkspaceUserId?'<p class="ops-note">Todavía no tenés turnos personales. Abrí el enlace de reservas de otro profesional con esta misma cuenta.</p>':'<p class="ops-note">No hay una ficha vinculada a esta cuenta. Contactá al consultorio.</p>';
+    el.innerHTML=personalWorkspaceUserId?(window.CithelaUiLocale?.get()==='en'?'<p class="ops-note">You have no personal appointments yet. Open another professional’s booking link with this account.</p>':'<p class="ops-note">Todavía no tenés turnos personales. Abrí el enlace de reservas de otro profesional con esta misma cuenta.</p>'):'<p class="ops-note">No hay una ficha vinculada a esta cuenta. Contactá al consultorio.</p>';
     return;
   }
   const now=Date.now();
@@ -4231,7 +4233,6 @@ async function patientSwitchToProfessional(){
 }
 async function logout(){
   const previous=me;
-  if(personalWorkspaceUserId)clearPersonalWorkspace();
   ++patientPortalRequest;
   ++patientSlotRequest;
   ++patientBookingRequest;
@@ -4246,14 +4247,14 @@ async function logout(){
   me={};
   scr('login');applyCithelaTheme('sage');applyBranding();
   if(CithelaCloud.state().signedIn){
-    try{await CithelaCloud.signOut();}
+    try{await CithelaCloud.signOut();if(personalWorkspaceUserId)clearPersonalWorkspace();}
     catch(err){
       me=previous;
       if(previous.role==='medico')goMed();
       else if(previous.role==='paciente')goPac();
       toast(err?.message||'No se pudo cerrar la sesión cloud',4200);
     }
-  }
+  }else if(personalWorkspaceUserId)clearPersonalWorkspace();
 }
 function scr(s){document.querySelectorAll('.screen').forEach(e=>e.classList.remove('active'));$('screen-'+s).classList.add('active');}
 function goMed(){applyBranding();scr('medico');renderProfessionalMode();renderCal('med');renderStats();renderAgenda();fillNT();}
