@@ -2331,6 +2331,13 @@ const CithelaCloud=(()=>{
     await refresh();
     return {phone:user.phone,userId:user.id};
   }
+  async function issueBookingInvite({tenantId,personId,revoke=false}){
+    const c=await getClient();
+    const {data,error}=await c.rpc('cithela_booking_invite_issue',{p_tenant_id:tenantId,p_person_id:personId,p_revoke:revoke});
+    if(error)throw error;
+    if(!data?.ok)throw Error(data?.code||'No se pudo preparar la invitación');
+    return data;
+  }
   async function issuePatientPhoneInvite({tenantId,personId,phone}){
     const c=await getClient();
     const {data,error}=await c.rpc('cithela_patient_invite_issue_phone',{
@@ -2685,7 +2692,7 @@ const CithelaCloud=(()=>{
     return snapshot();
   }
 
-  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,state:snapshot});
+  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,state:snapshot});
 })();
 window.CithelaCloud=CithelaCloud;
 
@@ -5497,6 +5504,30 @@ function renderPacs(){
   }).join('');
 }
 
+async function cloudPrivateBookingInvite(personId,revoke=false){
+  if(!professionalCloudWritable())return;
+  const el=$('cloud-private-booking-result'),btn=$('cloud-private-booking-issue'),rev=$('cloud-private-booking-revoke');
+  if(!el||!btn||!rev||btn.disabled)return;
+  const tenantId=CithelaCloud.state().tenant?.id,request=cloudFichaRequest;
+  if(!tenantId)return;
+  btn.disabled=rev.disabled=true;el.replaceChildren();
+  try{
+    const r=await CithelaCloud.issueBookingInvite({tenantId,personId,revoke});
+    if(request!==cloudFichaRequest||!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId||!el.isConnected)return;
+    if(revoke){el.textContent='Invitaciones anteriores revocadas.';return;}
+    if(!/^[a-f0-9]{64}$/.test(r.token)||!/^\+[1-9][0-9]{7,14}$/.test(r.phone))throw Error('invalid_invite');
+    const link=new URL('./reservar-privado.html',location.href);link.hash=r.token;
+    const share=document.createElement('button');share.type='button';share.className='btn-main soft';share.textContent='Abrir WhatsApp';
+    share.addEventListener('click',()=>{
+      if(request!==cloudFichaRequest||!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId)return;
+      openWhatsAppMessage(r.phone.replace(/^\+/,''),'Hola. Elegí tu turno con este enlace personal de CITHELA: '+link.href+' (válido durante 48 horas, una sola reserva, no lo compartas).');
+    });
+    const note=document.createElement('p');note.className='contact-note';note.textContent='Válido durante 48 horas, para una sola reserva. Revisá el destinatario antes de enviar. Generar otro enlace invalida el anterior.';
+    el.append(note,share);
+  }catch(e){
+    if(el.isConnected&&request===cloudFichaRequest)el.textContent=({invalid_phone:'Guardá un WhatsApp válido en la ficha.',not_available:'La agenda debe estar habilitada.',rate_limited:'Límite de invitaciones alcanzado.'})[e?.message]||'No se pudo preparar la invitación.';
+  }finally{if(btn.isConnected){btn.disabled=rev.disabled=false;}}
+}
 async function cloudIssuePhoneInvite(personId){
   if(!CITHELA_PHONE_OTP_ENABLED){
     toast('Acceso OTP por WhatsApp pendiente. Prepará una invitación por correo para este paciente.',5100);return;
@@ -5783,6 +5814,11 @@ async function cloudVerFicha(id){
       ${editForm}
         </div>
       </details>
+      ${professionalCloudWritable()&&wa?`<div style="border-top:var(--line);padding:13px 0;">
+        <button type="button" id="cloud-private-booking-issue" class="btn-main" onclick="cloudPrivateBookingInvite('${p.id}')">Invitar a reservar por WhatsApp</button>
+        <button type="button" id="cloud-private-booking-revoke" class="btn-main ghost" style="margin-top:8px;" onclick="cloudPrivateBookingInvite('${p.id}',true)">Revocar invitación privada</button>
+        <div id="cloud-private-booking-result" style="margin-top:10px;" role="status"></div>
+      </div>`:''}
       ${professionalCloudWritable()?`<details class="profile-edit" style="border-top:var(--line);padding:13px 0;"><summary style="cursor:pointer;font-weight:600;">Acceso de la persona · piloto</summary><div style="margin:14px 0 18px;">
         <p class="sh" style="margin:0 0 8px;">Acceso del paciente · piloto</p>
         <p class="contact-note" style="margin-bottom:12px;">
