@@ -37,8 +37,11 @@ const assert=require('node:assert/strict');
      await page.waitForSelector('#screen-patient-cloud.active',{timeout:20000});
      await page.waitForFunction(()=>document.querySelector('#patient-cloud-list')?.textContent.includes('Consultorio personal QA'));
      assert.equal(await page.locator('#personal-return-professional').isVisible(),false);
+     assert.equal(await page.locator('#personal-workspace-tabs').isVisible(),false);
     }else{
      await page.waitForSelector('#screen-medico.active',{timeout:20000});
+     assert.equal(await page.locator('#professional-tabs > #professional-open-personal.tab').count(),1);
+     assert.equal(await page.locator('#professional-personal-entry').count(),0);
      await page.locator('#professional-open-personal').click();
      await page.waitForSelector('#screen-patient-cloud.active');
      if(mode==='dual'){
@@ -48,10 +51,14 @@ const assert=require('node:assert/strict');
       await page.waitForFunction(()=>document.querySelector('#patient-cloud-list')?.textContent.includes('Todavía no tenés turnos personales'));
      }
      assert.equal(await page.locator('#personal-return-professional').isVisible(),true);
+     assert.equal(await page.locator('#personal-tabs > #personal-current-tab[aria-current="page"]').textContent(),'Mis turnos');
      await page.evaluate(()=>setCithelaUiLanguage('en'));
      assert.equal(await page.locator('#personal-return-professional').textContent(),'Back to my schedule');
+     assert.equal(await page.locator('#personal-current-tab').textContent(),'My appointments');
      await page.locator('#personal-return-professional').click();
      await page.waitForSelector('#screen-medico.active');
+     assert.equal(await page.locator('#medico-tab-agenda.on').count(),1);
+     assert.equal(await page.locator('#personal-workspace-tabs').isVisible(),false);
      assert.equal(await page.locator('#patient-cloud-list').textContent(),'');
      assert.equal(await page.evaluate(()=>window.__qaSignOutCalls),0);
      if(mode==='dual'){
