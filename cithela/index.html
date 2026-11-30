@@ -800,6 +800,9 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       </div>
     </section>
   </div>
+  <div id="professional-personal-entry" hidden style="padding:4px 16px 8px;text-align:right;">
+    <button class="mb ghost" id="professional-open-personal" type="button" onclick="professionalOpenPersonalAppointments()">Mis turnos</button>
+  </div>
   <div class="professional-tabbar">
   <div class="tabs" id="professional-tabs" aria-label="Secciones profesionales">
     <button class="tab on" id="medico-tab-agenda" onclick="tab('medico','agenda',this)"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 15h3M8 18h7"/></svg>Agenda</button>
@@ -1386,6 +1389,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
     </div>
   </nav>
   <div class="patient-portal-content">
+    <button class="mb ghost" id="personal-return-professional" type="button" hidden style="margin-bottom:14px;" onclick="personalReturnToProfessional()">Volver a mi agenda</button>
     <h2 style="font-size:1.35rem;margin-bottom:5px;">Mis turnos</h2>
     <p class="contact-note" id="patient-cloud-identity"></p>
     <details id="patient-enroll-panel" class="patient-shared-panel" hidden style="margin:12px 0;">
@@ -1917,6 +1921,7 @@ const CithelaCloud=(()=>{
     return {
       sdk:state.sdk,checked:state.checked,realtimeStatus:state.realtimeStatus,
       signedIn:!!state.session,
+      userId:state.session?.user?.id||null,
       email:state.session?.user?.email||null,
       phone:state.session?.user?.phone||null,
       passwordRecovery:!!state.passwordRecovery,
@@ -2042,6 +2047,7 @@ const CithelaCloud=(()=>{
     window.CithelaAuthCaptcha?.wrap(client);
     client.auth.onAuthStateChange((event,session)=>{
       state.session=session||null;
+      if(typeof personalWorkspaceAuthChanged==='function')personalWorkspaceAuthChanged(session);
       if(event==='PASSWORD_RECOVERY')state.passwordRecovery=true;
       if(!session){
         ++refreshSerial;
@@ -2077,6 +2083,7 @@ const CithelaCloud=(()=>{
       const {data:{session},error:sessionError}=await c.auth.getSession();
       if(request!==refreshSerial)return snapshot();
       if(sessionError)throw sessionError;
+      if(typeof personalWorkspaceAuthChanged==='function')personalWorkspaceAuthChanged(session);
       if(!session){
         state.session=null;resetWorkspace();
         state.checked=true;state.error=null;
@@ -2880,6 +2887,58 @@ function openPatientWhatsApp(patientId){
 }
 
 let patientPortalData=null,patientPortalRequest=0;
+let personalWorkspaceUserId=null;
+function clearPersonalWorkspace(){
+  personalWorkspaceUserId=null;
+  ++patientPortalRequest;++patientSlotRequest;++patientBookingRequest;
+  patientPortalData=null;patientBookingState=null;patientRescheduleState=null;
+  patientSharedDrafts.clear();patientSharedOpen.clear();
+  patientEnrollPending=null;patientEnrollBusy=false;
+  const list=$('patient-cloud-list');if(list)list.replaceChildren();
+  const identity=$('patient-cloud-identity');if(identity)identity.textContent='';
+  const back=$('personal-return-professional');if(back)back.hidden=true;
+  const enroll=$('patient-enroll-panel');if(enroll)enroll.hidden=true;
+  for(const id of ['patient-enroll-phone','patient-enroll-code','patient-enroll-message']){const field=$(id);if(field){if('value' in field)field.value='';else field.textContent='';}}
+}
+function personalWorkspaceAuthChanged(session){
+  if(!personalWorkspaceUserId||session?.user?.id===personalWorkspaceUserId)return;
+  clearPersonalWorkspace();me={};scr('login');setRole('medico');
+}
+async function professionalOpenPersonalAppointments(){
+  const button=$('professional-open-personal'),initial=CithelaCloud.state(),previous=me;
+  if(!button||button.disabled||!professionalCloudReady()||!initial.userId||initial.error)return;
+  button.disabled=true;
+  try{
+    const result=await CithelaCloud.patientPortal();
+    const current=CithelaCloud.state();
+    if(me!==previous||!professionalCloudReady()||current.userId!==initial.userId||current.error)return;
+    clearPersonalWorkspace();
+    personalWorkspaceUserId=current.userId;
+    patientPortalData=result;
+    me={role:'paciente',cloud:true,email:current.email||null,phone:current.phone||null,
+      identity:current.phone?'phone:'+current.phone:'email:'+String(current.email||'').toLowerCase(),
+      nombre:result.profiles?.[0]?.name||''};
+    setRole('paciente');goPac();
+    $('patient-cloud-identity').textContent=me.phone||me.email||'Cuenta verificada';
+    renderPatientPortalCards();
+  }catch(err){toast(patientActionErrorMessage(err?.message),4600);}
+  finally{button.disabled=false;}
+}
+async function personalReturnToProfessional(){
+  const button=$('personal-return-professional'),actor=personalWorkspaceUserId,previous=me;
+  if(!actor||!button||button.disabled||patientMutationBusy||patientSharedNoteBusy||patientEnrollBusy)return;
+  button.disabled=true;
+  try{
+    const session=await CithelaCloud.refresh();
+    if(me!==previous||personalWorkspaceUserId!==actor)return;
+    if(!session.signedIn||session.userId!==actor||session.error||!session.membership||!session.tenant)
+      throw Error('No se pudo recuperar tu agenda profesional. Reintentá.');
+    clearPersonalWorkspace();
+    me={role:'medico',nombre:(session.email||'Profesional').split('@')[0],cloud:true};
+    setRole('medico');goMed();
+  }catch(err){toast(err?.message||'No se pudo volver a la agenda',4600);}
+  finally{button.disabled=false;}
+}
 let patientWhatsappOtpSent=false;
 let patientEnrollPending=null,patientEnrollBusy=false;
 let patientLinkedPhonePending=null,patientLinkedPhoneBusy=false;
@@ -3300,6 +3359,7 @@ function patientCloudIdentity(){
 }
 function patientOwnAppointment(tenantId,appointmentId){
   if(!me?.cloud||me?.role!=='paciente'||!patientPortalData?.profiles)return null;
+  if(personalWorkspaceUserId&&CithelaCloud.state().userId!==personalWorkspaceUserId)return null;
   if(!me.identity||patientCloudIdentity()!==me.identity)return null;
   const profile=patientPortalData.profiles.find(p=>p.tenant_id===tenantId);
   const appointment=profile?.appointments?.find(a=>a.id===appointmentId);
@@ -3442,6 +3502,7 @@ let patientBookingRequest=0;
 
 function patientBookingProfile(tenantId,personId){
   if(!me?.cloud||me?.role!=='paciente')return null;
+  if(personalWorkspaceUserId&&CithelaCloud.state().userId!==personalWorkspaceUserId)return null;
   if(!me.identity||patientCloudIdentity()!==me.identity)return null;
   return patientPortalData?.profiles?.find(p=>p.tenant_id===tenantId&&p.person_id===personId)||null;
 }
@@ -3694,6 +3755,7 @@ function patientSharedPanel(profile){
 
 function renderPatientPortalCards(){
   if(!me?.cloud||me?.role!=='paciente'||!patientPortalData)return;
+  if(personalWorkspaceUserId&&CithelaCloud.state().userId!==personalWorkspaceUserId){clearPersonalWorkspace();me={};scr('login');setRole('medico');return;}
   const el=$('patient-cloud-list'),profiles=patientPortalData.profiles||[];
   const singleTenant=profiles.length>0&&
     profiles.every(p=>p.tenant_id===profiles[0].tenant_id);
@@ -3702,7 +3764,7 @@ function renderPatientPortalCards(){
   // each establishment keeps its own scoped palette in its workspace card.
   applyCithelaTheme(singleTenant?profiles[0].brand_theme:'sage');
   if(!profiles.length){
-    el.innerHTML='<p class="ops-note">No hay una ficha vinculada a esta cuenta. Contactá al consultorio.</p>';
+    el.innerHTML=personalWorkspaceUserId?(window.CithelaUiLocale?.get()==='en'?'<p class="ops-note">You have no personal appointments yet. Open another professional’s booking link with this account.</p>':'<p class="ops-note">Todavía no tenés turnos personales. Abrí el enlace de reservas de otro profesional con esta misma cuenta.</p>'):'<p class="ops-note">No hay una ficha vinculada a esta cuenta. Contactá al consultorio.</p>';
     return;
   }
   const now=Date.now();
@@ -3784,12 +3846,12 @@ function renderPatientPortalCards(){
 }
 async function patientRefreshPortal(){
   if(!me?.cloud||me?.role!=='paciente')return;
-  const request=++patientPortalRequest;
+  const request=++patientPortalRequest,actor=CithelaCloud.state().userId;
   const el=$('patient-cloud-list');
   if(!patientPortalData)el.innerHTML='<p class="contact-note">Consultando los turnos del consultorio…</p>';
   try{
     const result=await CithelaCloud.patientPortal();
-    if(request!==patientPortalRequest||!me?.cloud)return;
+    if(request!==patientPortalRequest||!me?.cloud||me.role!=='paciente'||!actor||CithelaCloud.state().userId!==actor)return;
     patientPortalData=result;
     $('patient-cloud-identity').textContent=me.phone||me.email||'Cuenta verificada';
     if(patientBookingState&&!patientBookingProfile(
@@ -4205,14 +4267,14 @@ async function logout(){
   me={};
   scr('login');applyCithelaTheme('sage');applyBranding();
   if(CithelaCloud.state().signedIn){
-    try{await CithelaCloud.signOut();}
+    try{await CithelaCloud.signOut();if(personalWorkspaceUserId)clearPersonalWorkspace();}
     catch(err){
       me=previous;
       if(previous.role==='medico')goMed();
       else if(previous.role==='paciente')goPac();
       toast(err?.message||'No se pudo cerrar la sesión cloud',4200);
     }
-  }
+  }else if(personalWorkspaceUserId)clearPersonalWorkspace();
 }
 function scr(s){document.querySelectorAll('.screen').forEach(e=>e.classList.remove('active'));$('screen-'+s).classList.add('active');}
 function goMed(){applyBranding();scr('medico');renderProfessionalMode();renderCal('med');renderStats();renderAgenda();fillNT();}
@@ -4220,6 +4282,8 @@ function goPac(){
   applyBranding();applyCithelaTheme('sage');
   if(me.cloud){
     scr('patient-cloud');
+    const back=$('personal-return-professional');
+    if(back){back.hidden=!(personalWorkspaceUserId&&CithelaCloud.state().userId===personalWorkspaceUserId);back.textContent=window.CithelaUiLocale?.get()==='en'?'Back to my schedule':'Volver a mi agenda';}
     renderPatientEnroll();
     patientRefreshPortal();
     return;
@@ -4364,6 +4428,9 @@ function translateProfessionalUi(text){
 function setCithelaUiLanguage(locale){
   window.CithelaUiLocale?.set(locale);
   syncCithelaUiLanguageButtons();
+  const personalButton=$('professional-open-personal'),back=$('personal-return-professional');
+  if(personalButton)personalButton.textContent=locale==='en'?'My appointments':'Mis turnos';
+  if(back)back.textContent=locale==='en'?'Back to my schedule':'Volver a mi agenda';
   // Weekly day initials and relative dates require a fresh render, no data writes.
   if(typeof me!=='undefined'&&me?.role==='medico'&&typeof renderCal==='function'){
     renderCal('med');
@@ -4499,6 +4566,9 @@ function applyAgendaFoldsMode(active){
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
+  const personalEntry=$('professional-personal-entry'),personalButton=$('professional-open-personal');
+  if(personalEntry)personalEntry.hidden=!(active&&s.userId);
+  if(personalButton)personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My appointments':'Mis turnos';
   applyAgendaFoldsMode(active);
   updateHealthShortcut(active,tenant,s.membership?.role);
   renderLocalDemoKeySection();
