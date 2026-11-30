@@ -11,10 +11,25 @@ export function buildCommercialPreapproval(intent){
  if(!validIntent(intent)||intent.stage!=='claimed')return fail('invalid_commercial_intent');
  return {ok:true,body:{reason:'CITHELA — suscripción mensual',external_reference:intent.external_reference,payer_email:email(intent.payer_email),auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:intent.amount_minor/100,currency_id:'ARS'},back_url:'https://spuklab.github.io/spuklab-builds/cithela/contratacion-piloto.html',status:'pending'}};
 }
+// Field names only; never expose provider data or identities in diagnostics.
+export function commercialSubscriptionChecks(intent,sub){
+ return {
+  intent:validIntent(intent),
+  subscription_id:!!subId(sub?.id)&&(!intent?.provider_subscription_id||sub.id===intent.provider_subscription_id),
+  application:String(sub?.application_id)===APP,
+  seller:id(sub?.collector_id)===SELLER,
+  reference:sub?.external_reference===intent?.external_reference,
+  mode:sub?.live_mode!==false,
+  amount:minor(sub?.auto_recurring?.transaction_amount)===intent?.amount_minor,
+  currency:sub?.auto_recurring?.currency_id==='ARS',
+  frequency:Number(sub?.auto_recurring?.frequency)===1&&sub?.auto_recurring?.frequency_type==='months',
+  payer_email:sub?.payer_email==null||email(sub.payer_email)===email(intent?.payer_email),
+  payer_id:(!intent?.payer_id||id(sub?.payer_id)===id(intent.payer_id))&&(!id(sub?.payer_id)||id(sub.payer_id)!==SELLER)
+ };
+}
 export function verifyCommercialSubscription(intent,sub){
- if(!validIntent(intent)||!subId(sub?.id)||String(sub.application_id)!==APP||id(sub.collector_id)!==SELLER||sub.external_reference!==intent.external_reference||sub.live_mode===false||
-  (intent.provider_subscription_id&&sub.id!==intent.provider_subscription_id)||minor(sub.auto_recurring?.transaction_amount)!==intent.amount_minor||sub.auto_recurring?.currency_id!=='ARS'||Number(sub.auto_recurring?.frequency)!==1||sub.auto_recurring?.frequency_type!=='months'||(sub.payer_email!=null&&email(sub.payer_email)!==email(intent.payer_email))||
-  (intent.payer_id&&id(sub.payer_id)!==id(intent.payer_id))||(id(sub.payer_id)&&id(sub.payer_id)===SELLER))return fail('subscription_mismatch');
+ const failed_checks=Object.entries(commercialSubscriptionChecks(intent,sub)).filter(([,ok])=>!ok).map(([key])=>key);
+ if(failed_checks.length)return {...fail('subscription_mismatch'),failed_checks};
  return {ok:true,subscription_id:sub.id,payer_id:id(sub.payer_id)||null,status:sub.status,checkout_url:sub.status==='pending'?url(sub.init_point):null};
 }
 export async function prepareCommercialCheckout({intent,claim,create,read,recover,link}){
