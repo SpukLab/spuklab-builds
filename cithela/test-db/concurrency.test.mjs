@@ -78,3 +78,42 @@ test('PostgreSQL 17: concurrent capacity, retries, bootstrap rollback, expiry an
   await t.test('public roles cannot invoke the privileged command or read the admission ledger',async()=>{for(const role of ['anon','authenticated']){const r=await c1.query("SELECT has_function_privilege($1,'public.cithela_selfservice_command(uuid,uuid,text,jsonb)','execute') fn,has_table_privilege($1,'cithela_private.cithela_selfservice_admissions','select') tbl",[role]);assert.equal(r.rows[0].fn,false);assert.equal(r.rows[0].tbl,false)}});
  }finally{clearInterval(keepalive);if(c1)await c1.end();if(c2)await c2.end();if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
+
+test('PostgreSQL 17: tenant preferences respect member boundaries and preserve inbox history', {timeout:60000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'cithela-preferences-pg-'));
+ const db=new EmbeddedPostgres({databaseDir:join(dir,'db'),port:55440,user:'postgres',password:'local-test-only',persistent:false,autoRehydrateSymlinks:true,postgresFlags:['-c','unix_socket_directories='],onLog:()=>{},onError:()=>{}});
+ const keepalive=setInterval(()=>{},1000);let c;
+ try{
+  await db.initialise();await db.start();c=db.getPgClient();await c.connect();
+  await c.query(fixture);
+  await c.query("CREATE TABLE public.cithela_channel_inbox(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid,channel text,received_at timestamptz DEFAULT now()); ALTER TABLE public.cithela_channel_inbox ENABLE ROW LEVEL SECURITY; CREATE POLICY deny_inbox ON public.cithela_channel_inbox FOR ALL TO authenticated USING(false) WITH CHECK(false); GRANT SELECT ON public.cithela_channel_inbox TO authenticated;");
+  await c.query("GRANT USAGE ON SCHEMA auth TO authenticated; GRANT SELECT ON public.cithela_tenant_memberships TO authenticated; ALTER TABLE public.cithela_tenant_memberships ENABLE ROW LEVEL SECURITY; CREATE POLICY member_self_read ON public.cithela_tenant_memberships FOR SELECT TO authenticated USING(user_id=auth.uid());");
+  await c.query(source('sql-review/professional-preferences-20261201.sql'));
+  const t1='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',t2='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  await c.query("INSERT INTO public.cithela_tenants(id,display_name) VALUES($1,'One'),($2,'Two')",[t1,t2]);
+  await c.query("INSERT INTO public.cithela_tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'operator'),($4,$5,'admin')",[t1,u,v,t2,w]);
+  const as=async uid=>{await c.query('RESET ROLE');await c.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[uid]);await c.query('SET ROLE authenticated');};
+  await as(u);
+  await c.query("INSERT INTO public.cithela_professional_preferences(tenant_id,person_term) VALUES($1,'cliente')",[t1]);
+  await assert.rejects(c.query("INSERT INTO public.cithela_professional_preferences(tenant_id,person_term) VALUES($1,'paciente')",[t2]),/row-level security/);
+  await assert.rejects(c.query("UPDATE public.cithela_professional_preferences SET person_term='invalid' WHERE tenant_id=$1",[t1]),/check constraint/);
+  await as(w);
+  await c.query("INSERT INTO public.cithela_professional_preferences(tenant_id,person_term) VALUES($1,'paciente')",[t2]);
+  assert.deepEqual((await c.query('SELECT tenant_id,person_term FROM public.cithela_professional_preferences')).rows,[{tenant_id:t2,person_term:'paciente'}]);
+  assert.equal((await c.query("UPDATE public.cithela_professional_preferences SET person_term='paciente' WHERE tenant_id=$1",[t1])).rowCount,0);
+  await as(v);
+  assert.deepEqual((await c.query('SELECT tenant_id,person_term FROM public.cithela_professional_preferences')).rows,[{tenant_id:t1,person_term:'cliente'}]);
+  assert.equal((await c.query("UPDATE public.cithela_professional_preferences SET person_term='paciente' WHERE tenant_id=$1",[t1])).rowCount,0);
+  await as(u);
+  assert.equal((await c.query("UPDATE public.cithela_professional_preferences SET person_term='paciente' WHERE tenant_id=$1",[t1])).rowCount,1);
+  await assert.rejects(c.query('UPDATE public.cithela_professional_preferences SET tenant_id=$1 WHERE tenant_id=$2',[t2,t1]),/permission denied/);
+  await c.query('RESET ROLE');
+  await c.query("INSERT INTO public.cithela_channel_inbox(tenant_id,channel) VALUES($1,'whatsapp'),($2,'whatsapp')",[t1,t2]);
+  await c.query("UPDATE public.cithela_channel_inbox SET dismissed_at=now() WHERE tenant_id=$1",[t1]);
+  assert.equal((await c.query('SELECT count(*)::int n FROM public.cithela_channel_inbox')).rows[0].n,2);
+  assert.equal((await c.query("SELECT count(*)::int n FROM public.cithela_channel_inbox WHERE dismissed_at IS NULL")).rows[0].n,1);
+  await as(u);assert.equal((await c.query('SELECT count(*)::int n FROM public.cithela_channel_inbox')).rows[0].n,0);
+  await c.query('RESET ROLE');
+  assert.equal((await c.query("SELECT has_table_privilege('anon','public.cithela_professional_preferences','select') allowed")).rows[0].allowed,false);
+ }finally{clearInterval(keepalive);if(c)await c.end();if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true});}
+});
