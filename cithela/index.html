@@ -2133,8 +2133,8 @@ const CithelaCloud=(()=>{
         c.from('cithela_appointments').select('id,person_id,resource_id,service_id,starts_at,ends_at,status,service_name,duration_min,resource_name,reason,row_version,created_at,updated_at,deposit_amount_minor,deposit_currency,deposit_status,deposit_paid_at,deposit_refunded_at,deposit_method').eq('tenant_id',tenantId).order('starts_at',{ascending:true}).limit(500),
         c.from('cithela_availability_blocks').select('id,resource_id,starts_at,ends_at,reason,created_at').eq('tenant_id',tenantId).order('starts_at',{ascending:true}),
         commercialStatusQ,
-        c.from('cithela_professional_preferences').select('person_term').eq('tenant_id',tenantId).maybeSingle()
-          .then(({data,error})=>({data,error})).catch(()=>({error:true}))
+        Promise.resolve().then(()=>c.from('cithela_professional_preferences').select('person_term').eq('tenant_id',tenantId).maybeSingle())
+          .catch(()=>({error:true}))
       ]);
       if(request!==refreshSerial)return snapshot();
       for(const q of [tenantQ,servicesQ,resourcesQ,peopleQ,hoursQ,appointmentsQ,blocksQ])if(q.error)throw q.error;
@@ -7045,7 +7045,31 @@ function cloudWaMessageMarkup(item){
     '<div class="cloud-wa-item-snippet">'+escHtml(text)+'</div>'+
     '<div class="cloud-wa-item-time">Recibido: '+escHtml(time)+' · Tocar para ver detalle</div></summary>'+
     '<div class="cloud-wa-item-content"><strong>Mensaje original</strong>'+
-    '<div class="cloud-wa-message-quote">'+escHtml(text)+'</div>'+pending+'</div></details>';
+    '<div class="cloud-wa-message-quote">'+escHtml(text)+'</div>'+pending+
+     '<button class="btn-main soft" type="button" style="margin-top:12px" onclick="cloudDismissWhatsappMessage(\''+id+'\')">Eliminar de la bandeja</button></div></details>';
+}
+async function cloudDismissWhatsappMessage(eventId){
+  const tenantId=cloudWaInboxTenant();
+  if(!tenantId||cloudWaBusy||cloudWaInboxFetching||!cloudWaMessages.has(eventId))return;
+  if(!window.confirm('¿Eliminar este mensaje de la bandeja? El historial de envíos se conserva.'))return;
+  cloudWaBusy=true;
+  const status=$('cloud-wa-live-status');
+  let dismissed=false;
+  try{
+    const result=await CithelaCloud.whatsappReview({action:'dismiss',tenant_id:tenantId,event_id:eventId});
+    if(cloudWaInboxTenant()!==tenantId)return;
+    if(result?.ok!==true||result.code!=='dismissed')throw Error('dismiss_failed');
+    if(cloudWaPendingDraft?.event_id===eventId)cloudWaResetApproval();
+    const items=[...cloudWaMessages.values()].filter(item=>item.id!==eventId);
+    cloudWaMergeInboxItems(items);cloudWaUpdateCounts(items);
+    dismissed=true;
+    if(status)status.textContent='Mensaje eliminado de la bandeja.';
+  }catch{
+    if(cloudWaInboxTenant()===tenantId&&status)status.textContent='No se pudo eliminar el mensaje. Intentá nuevamente.';
+  }finally{
+    cloudWaBusy=false;
+    if(dismissed&&cloudWaInboxTenant()===tenantId)await cloudLoadWhatsappInbox(null,true);
+  }
 }
 function cloudWaResetApproval(){
   if(cloudWaPendingDraft){
