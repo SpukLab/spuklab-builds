@@ -27,7 +27,7 @@ alter table public.cithela_channel_inbox add column if not exists archived_at ti
 -- Explicit request only; does not grant paid or clinical access. Existing grants are preserved.
 create or replace function cithela_private.request_health_module(p_tenant_id uuid)
 returns jsonb language plpgsql security definer set search_path=''
-as $
+as $health$
 declare v_actor uuid:=auth.uid(); v_state text; v_version bigint;
 begin
  if v_actor is null or not exists (
@@ -49,12 +49,12 @@ begin
  insert into cithela_private.cithela_package_admin_audit(actor_id,tenant_id,code,state,details)
  values(v_actor,p_tenant_id,'salud','requested',jsonb_build_object('source','professional_request','version',v_version));
  return jsonb_build_object('ok',true,'state','requested');
-end $;
+end $health$;
 revoke all on function cithela_private.request_health_module(uuid) from public,anon,authenticated;
 grant execute on function cithela_private.request_health_module(uuid) to authenticated;
 create or replace function public.cithela_request_health_module(p_tenant_id uuid)
 returns jsonb language sql security invoker set search_path=''
-as $select cithela_private.request_health_module(p_tenant_id)$;
+as $wrapper$select cithela_private.request_health_module(p_tenant_id)$wrapper$;
 revoke all on function public.cithela_request_health_module(uuid) from public,anon,authenticated;
 grant execute on function public.cithela_request_health_module(uuid) to authenticated;
 commit;
