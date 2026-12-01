@@ -111,7 +111,7 @@ test("a newly accepted outbound leaves pending without disappearing from history
   await h.api.load(null,true);
   assert.equal(h.list.rows.length,1);
   assert.equal(h.list.rows[0],secondRow);
-  assert.match(h.counts.textContent,/Meta aceptó: 1/);
+  assert.match(h.counts.textContent,/Enviados: 1/);
   h.api.filter("all");
   assert.equal(h.list.rows.length,2);
   assert.equal(h.list.rows[0].id,"cloud-wa-event-"+first);
