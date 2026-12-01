@@ -466,7 +466,7 @@ textarea.inp{resize:vertical;min-height:72px;}
 
 .cithela-weekly-preset{margin:8px 0 14px;border:1px solid var(--border-color);border-radius:10px;padding:0 12px}.cithela-weekly-preset>summary{cursor:pointer;padding:12px 2px;list-style:none;font-weight:600;font-size:.82rem;color:var(--teal2)}.cithela-weekly-preset>summary::-webkit-details-marker{display:none}
 
-#professional-health-settings[hidden]{display:none!important;}
+#professional-health-settings[hidden],#cfg-section-professional-preferences[hidden]{display:none!important;}
 #professional-health-settings:not([hidden]){display:block;}
 /* CITHELA WhatsApp supervisory inbox: one collapsible thread per inbound event. */
 .cloud-wa-item{margin:9px 0;border:1px solid var(--border-color);border-radius:12px;background:var(--white);overflow:hidden}
@@ -1200,6 +1200,18 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       <button class="btn-main" onclick="guardarConfig()">Guardar preferencias locales</button>
     </div>
 
+    </details>
+<details class="cithela-config-group" id="cfg-section-professional-preferences" hidden>
+      <summary>Preferencias del establecimiento<span aria-hidden="true">⌄</span></summary>
+      <div class="form-card">
+        <label class="lbl" for="cloud-person-term">Cómo llamar a quien reserva</label>
+        <select class="inp" id="cloud-person-term" disabled>
+          <option value="cliente">Cliente</option>
+          <option value="paciente">Paciente</option>
+        </select>
+        <button class="btn-main" type="button" id="cloud-person-term-save" onclick="saveProfessionalPersonTerm()" disabled>Guardar preferencia</button>
+        <p class="contact-note" id="cloud-person-term-status" role="status"></p>
+      </div>
     </details>
 <details class="cithela-config-group" id="cfg-section-branding">
       <summary>Nombre, logo y colores del establecimiento<span aria-hidden="true">⌄</span></summary>
@@ -2112,7 +2124,7 @@ const CithelaCloud=(()=>{
           .then(({data,error})=>error?{ok:false,code:'unavailable'}:data)
           .catch(()=>({ok:false,code:'unavailable'}))
         :Promise.resolve(null);
-      const [tenantQ,servicesQ,resourcesQ,peopleQ,hoursQ,appointmentsQ,blocksQ,commercialStatusQResult]=await Promise.all([
+      const [tenantQ,servicesQ,resourcesQ,peopleQ,hoursQ,appointmentsQ,blocksQ,commercialStatusQResult,preferencesQ]=await Promise.all([
         c.from('cithela_tenants').select('id,display_name,timezone,status,transfer_alias,transfer_holder,payment_config_updated_at,brand_theme,logo_object_path,branding_updated_at').eq('id',tenantId).single(),
         c.from('cithela_services').select('id,name,duration_min,active,updated_at,deposit_amount_minor,deposit_currency').eq('tenant_id',tenantId).order('active',{ascending:false}).order('name'),
         c.from('cithela_resources').select('id,name,active').eq('tenant_id',tenantId).eq('active',true).order('name'),
@@ -2120,13 +2132,15 @@ const CithelaCloud=(()=>{
         c.from('cithela_working_hours').select('id,resource_id,weekday,starts_local,ends_local').eq('tenant_id',tenantId).order('weekday').order('starts_local'),
         c.from('cithela_appointments').select('id,person_id,resource_id,service_id,starts_at,ends_at,status,service_name,duration_min,resource_name,reason,row_version,created_at,updated_at,deposit_amount_minor,deposit_currency,deposit_status,deposit_paid_at,deposit_refunded_at,deposit_method').eq('tenant_id',tenantId).order('starts_at',{ascending:true}).limit(500),
         c.from('cithela_availability_blocks').select('id,resource_id,starts_at,ends_at,reason,created_at').eq('tenant_id',tenantId).order('starts_at',{ascending:true}),
-        commercialStatusQ
+        commercialStatusQ,
+        c.from('cithela_professional_preferences').select('person_term').eq('tenant_id',tenantId).maybeSingle()
+          .then(({data,error})=>({data,error})).catch(()=>({error:true}))
       ]);
       if(request!==refreshSerial)return snapshot();
       for(const q of [tenantQ,servicesQ,resourcesQ,peopleQ,hoursQ,appointmentsQ,blocksQ])if(q.error)throw q.error;
       state.session=session;
       state.membership=membership;
-      state.tenant=tenantQ.data;
+      state.tenant={...tenantQ.data,person_term:preferencesQ.data?.person_term||null,preferences_available:!preferencesQ.error};
       state.serviceCatalog=servicesQ.data||[];
       state.services=state.serviceCatalog.filter(x=>x.active);
       state.resources=resourcesQ.data||[];
@@ -2208,6 +2222,29 @@ const CithelaCloud=(()=>{
     return {ok:true,email:clean};
   }
 
+  async function savePersonTerm(term){
+    if(!['cliente','paciente'].includes(term))throw Error('Preferencia no válida');
+    const tenantId=state.tenant?.id,userId=state.session?.user?.id;
+    if(!tenantId||!userId||!['owner','admin'].includes(state.membership?.role)||!state.tenant.preferences_available)
+      throw Error('Preferencias no disponibles');
+    const c=await getClient();
+    const table=()=>c.from('cithela_professional_preferences');
+    const current=()=>state.tenant?.id===tenantId&&state.session?.user?.id===userId;
+    if(!current())throw Error('La sesión cambió');
+    const found=await table().select('tenant_id').eq('tenant_id',tenantId).maybeSingle();
+    if(found.error)throw found.error;
+    if(!current())throw Error('La sesión cambió');
+    let result=found.data
+      ?await table().update({person_term:term}).eq('tenant_id',tenantId).select('person_term').single()
+      :await table().insert({tenant_id:tenantId,person_term:term}).select('person_term').single();
+    if(result.error?.code==='23505'&&current())
+      result=await table().update({person_term:term}).eq('tenant_id',tenantId).select('person_term').single();
+    if(result.error||result.data?.person_term!==term)throw Error('No se pudo guardar la preferencia');
+    if(!current())throw Error('La sesión cambió');
+    await refresh();
+    if(!current()||state.tenant?.person_term!==term)throw Error('No se pudo verificar la preferencia');
+    return term;
+  }
   async function professionalPackages(){
     if(!state.session||!state.tenant?.id)throw Error('No hay establecimiento profesional activo.');
     const tenantId=state.tenant.id;
@@ -2710,7 +2747,7 @@ const CithelaCloud=(()=>{
     return snapshot();
   }
 
-  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,state:snapshot});
+  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,state:snapshot});
 })();
 window.CithelaCloud=CithelaCloud;
 
@@ -2772,7 +2809,8 @@ function consultorioInfo(){
   };
 }
 function personTerms(){
-  const base=getCfg().personTerm==='cliente'?'cliente':'paciente';
+  const term=professionalCloudReady()?CithelaCloud.state().tenant?.person_term:getCfg().personTerm;
+  const base=term==='cliente'?'cliente':'paciente';
   return base==='cliente'?{singular:'Cliente',plural:'Clientes'}:{singular:'Paciente',plural:'Pacientes'};
 }
 function applyTerminology(){
@@ -4570,6 +4608,41 @@ function applyAgendaFoldsMode(active){
     panel.dataset.mode=mode;
   }
 }
+let professionalPersonTermSaving=false;
+function renderProfessionalPersonTerm(active,tenant,role){
+  const section=$('cfg-section-professional-preferences'),field=$('cloud-person-term'),save=$('cloud-person-term-save'),status=$('cloud-person-term-status');
+  if(!section||!field||!save||!status)return;
+  section.hidden=!active;
+  if(!active){section.open=false;field.dataset.tenant='';return;}
+  const writable=!!tenant?.preferences_available&&['owner','admin'].includes(role);
+  if(field.dataset.tenant!==tenant.id||!field.dataset.dirty||!writable){
+    field.value=tenant.person_term==='cliente'?'cliente':'paciente';
+    field.dataset.tenant=tenant.id;delete field.dataset.dirty;
+  }
+  field.onchange=()=>{field.dataset.dirty='1';};
+  field.disabled=!writable||professionalPersonTermSaving;
+  save.disabled=!writable||professionalPersonTermSaving;
+  status.textContent=!tenant.preferences_available?'Preferencias no disponibles todavía.':!writable?'Solo el propietario o administrador puede cambiar esta preferencia.':'Se guarda para todo el establecimiento.';
+}
+async function saveProfessionalPersonTerm(){
+  if(professionalPersonTermSaving||!professionalCloudReady())return;
+  const field=$('cloud-person-term'),tenantId=CithelaCloud.state().tenant?.id;
+  const term=field.value;
+  professionalPersonTermSaving=true;
+  renderProfessionalPersonTerm(true,CithelaCloud.state().tenant,CithelaCloud.state().membership?.role);
+  try{
+    await CithelaCloud.savePersonTerm(term);
+    if(!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId)return;
+    delete field.dataset.dirty;
+    applyTerminology();toast('Preferencia guardada');
+  }catch{
+    if(professionalCloudReady()&&CithelaCloud.state().tenant?.id===tenantId)toast('No se pudo guardar la preferencia');
+  }finally{
+    professionalPersonTermSaving=false;
+    const s=CithelaCloud.state();
+    renderProfessionalPersonTerm(professionalCloudReady(),s.tenant,s.membership?.role);
+  }
+}
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
@@ -4578,6 +4651,8 @@ function renderProfessionalMode(){
   if(accountSubtitle)accountSubtitle.hidden=!!(active&&s.userId);
   applyAgendaFoldsMode(active);
   updateHealthShortcut(active,tenant,s.membership?.role);
+  renderProfessionalPersonTerm(active,tenant,s.membership?.role);
+  applyTerminology();
   renderLocalDemoKeySection();
   const localPreferences=$('cfg-section-business');
   if(localPreferences){
