@@ -15,7 +15,7 @@ otpConfigured=true,templateStatus="APPROVED",templateCategory="AUTHENTICATION",t
   from(table){
    const filters={};
    return {
-    select(){return this;},eq(k,v){filters[k]=v;return this;},
+    select(){return this;},eq(k,v){filters[k]=v;return this;},is(k,v){filters[k]=v;return this;},
     maybeSingle:async()=>{calls.push({kind:"read",table,filters:{...filters}});
      if(table==="cithela_tenant_memberships")return{data:authorized?{role:"owner"}:null,error:null};
      if(table==="cithela_tenants")return{data:{status:"active"},error:null};

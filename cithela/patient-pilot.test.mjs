@@ -48,7 +48,7 @@ test('email invitation still offers email link, prefilled with intended recipien
  assert.equal(r['l-patient-email'].value,'pilot@example.org');
 });
 test('professional can prepare a phone-first invite and retains alternative email invitation',()=>{
- assert.match(ficha,/Acceso del paciente · piloto/);
+ assert.match(ficha,/Acceso de la persona · piloto/);
  assert.match(ficha,/Preparar invitación por WhatsApp/);
  assert.match(ficha,/Preparar invitación por correo/);
  assert.match(ficha,/onclick="cloudIssuePhoneInvite/);

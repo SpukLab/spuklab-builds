@@ -206,7 +206,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: event, error: eventError } = await admin.from("cithela_channel_inbox")
     .select("id,connection_id,channel,message_type,sender_phone_e164,provider_timestamp,received_at")
-    .eq("tenant_id", tenantId).eq("id", eventId).eq("channel", "whatsapp").maybeSingle();
+    .eq("tenant_id", tenantId).eq("id", eventId).eq("channel", "whatsapp").is("dismissed_at", null).is("archived_at",null).maybeSingle();
   if (eventError || !event || event.message_type !== "text")
     return reply({ ok: false, code: "event_not_found" }, 404);
   const to = e164(event.sender_phone_e164);
