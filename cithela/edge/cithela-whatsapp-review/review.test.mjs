@@ -375,7 +375,7 @@ test("UI sorts latest first and shows reply inside its original message", async 
   view.cloudWaSetFilter("all");
   assert.ok(view.list.innerHTML.indexOf(TEST_TWO) < view.list.innerHTML.indexOf(TEST_ONE));
   assert.match(view.counts.textContent, /Sin responder: 1/);
-  assert.match(view.counts.textContent, /Meta aceptó: 1/);
+  assert.match(view.counts.textContent, /Enviados: 1/);
   assert.match(view.list.innerHTML, new RegExp("cloud-wa-draft-box-" + TEST_ONE));
   assert.doesNotMatch(view.list.innerHTML, new RegExp("cloud-wa-draft-box-" + TEST_TWO));
   assert.match(view.list.innerHTML, /Mañana a las 14/);
@@ -386,7 +386,7 @@ test("UI blocks send actions on accepted and uncertain responses", async () => {
     const html = view.cloudWaMessageMarkup(sample(TEST_ONE, "2026-10-12T10:00:00Z",
       "Corte", {status, reply_text: "14:00"}));
     assert.match(html, /Respuesta vinculada a este mensaje/);
-    assert.doesNotMatch(html, /Preparar respuesta a este mensaje/);
+    assert.doesNotMatch(html, /Preparar respuesta/);
     assert.doesNotMatch(html, /Aprobar y enviar esta respuesta/);
   }
 });
