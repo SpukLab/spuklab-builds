@@ -227,10 +227,25 @@ Deno.serve(async req => {
   if (tenantError || tenant?.status !== "active")
     return json({ ok: false, code: "tenant_inactive" }, 403);
 
+  if (body.action === "dismiss") {
+    if (!UUID.test(body.event_id)) return json({ ok: false, code: "invalid_event" }, 400);
+    const { data: event, error: lookupError } = await admin.from("cithela_channel_inbox")
+      .select("id,dismissed_at").eq("tenant_id", tenantId).eq("channel", "whatsapp")
+      .eq("id", body.event_id).maybeSingle();
+    if (lookupError) return json({ ok: false, code: "inbox_unavailable" }, 503);
+    if (!event) return json({ ok: false, code: "event_not_found" }, 404);
+    if (event.dismissed_at) return json({ ok: true, code: "dismissed" });
+    const { error: updateError } = await admin.from("cithela_channel_inbox")
+      .update({ dismissed_at: new Date().toISOString() })
+      .eq("tenant_id", tenantId).eq("channel", "whatsapp").eq("id", body.event_id)
+      .is("dismissed_at", null);
+    if (updateError) return json({ ok: false, code: "dismiss_unavailable" }, 503);
+    return json({ ok: true, code: "dismissed" });
+  }
   if (body.action === "list") {
     const { data, error } = await admin.from("cithela_channel_inbox")
       .select("id,external_event_id,sender_name,message_type,text_body,status,received_at")
-      .eq("tenant_id", tenantId).eq("channel", "whatsapp")
+      .eq("tenant_id", tenantId).eq("channel", "whatsapp").is("dismissed_at", null)
       .order("received_at", { ascending: false }).limit(20);
     if (error) return json({ ok: false, code: "inbox_unavailable" }, 503);
     const items = data || [];
@@ -268,7 +283,7 @@ Deno.serve(async req => {
     return json({ ok: false, code: "unsupported_action" }, 400);
   const { data: event, error: eventError } = await admin.from("cithela_channel_inbox")
     .select("id,tenant_id,connection_id,channel,external_event_id,message_type,text_body,received_at,sender_phone_e164")
-    .eq("id", body.event_id).eq("tenant_id", tenantId).eq("channel", "whatsapp").maybeSingle();
+    .eq("id", body.event_id).eq("tenant_id", tenantId).eq("channel", "whatsapp").is("dismissed_at", null).maybeSingle();
   if (eventError || !event) return json({ ok: false, code: "event_not_found" }, 404);
   if (event.message_type !== "text")
     return json({ ok: true, code: "manual_review", draft: "Este tipo de mensaje requiere revisión del profesional." });
