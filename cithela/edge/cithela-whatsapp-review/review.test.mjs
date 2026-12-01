@@ -9,7 +9,7 @@ const CONN = "542ad49e-df0a-4833-bc95-773c1a5de364";
 
 async function harness({ role = "owner", text = "Quiero reservar un turno", resourceCount = 1,
   outgoingStatus = null, selection = false, sameSender = true, selectedAvailable = true, lastOfferValid = true } = {}) {
-  let handler;
+  let handler, dismissed = false;
   const calls = [];
   const deno = {
     env: { get: (key) => ({ SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: "test-secret" })[key] || null },
@@ -21,8 +21,15 @@ async function harness({ role = "owner", text = "Quiero reservar un turno", reso
       : { data: {}, error: { message: "invalid token" } } },
     from(table) {
       const eq = {};
+      let onlyVisible = false, updating = false;
       return {
         select() { return this; }, eq(k, v) { eq[k] = v; return this; },
+        is(k, v) { if (k === "dismissed_at" && v === null) onlyVisible = true; return this; },
+        update(row) { updating = !!row.dismissed_at; return this; },
+        then(resolve, reject) {
+          if (updating && table === "cithela_channel_inbox" && eq.tenant_id === TENANT && eq.id === EVENT && eq.channel === "whatsapp" && onlyVisible) dismissed = true;
+          return Promise.resolve({error:null}).then(resolve,reject);
+        },
         order() { return this; }, lt() { return this; }, gte() { return this; },
         async maybeSingle() {
           calls.push({ table, eq: { ...eq } });
@@ -31,8 +38,8 @@ async function harness({ role = "owner", text = "Quiero reservar un turno", reso
           if (table === "cithela_tenants")
             return { data: eq.id === TENANT ? { status: "active", timezone: "America/Argentina/Buenos_Aires" } : null, error: null };
           if (table === "cithela_channel_inbox")
-            return { data: eq.id === EVENT && eq.tenant_id === TENANT
-              ? { id: EVENT, connection_id: CONN, external_event_id: "wamid.test", message_type: "text", text_body: text, received_at: "2026-10-12T22:01:51Z", sender_phone_e164: "+5491123456789" } : null, error: null };
+            return { data: eq.id === EVENT && eq.tenant_id === TENANT && !(onlyVisible && dismissed)
+              ? { id: EVENT, dismissed_at: dismissed ? "2026-12-01T00:00:00Z" : null, connection_id: CONN, external_event_id: "wamid.test", message_type: "text", text_body: text, received_at: "2026-10-12T22:01:51Z", sender_phone_e164: "+5491123456789" } : null, error: null };
           if (table === "cithela_channel_connections")
             return { data: eq.id === CONN && eq.tenant_id === TENANT && eq.status === "active"
               ? { external_account_id: "test_phone_id" } : null, error: null };
@@ -47,7 +54,7 @@ async function harness({ role = "owner", text = "Quiero reservar un turno", reso
               "Mensaje genérico, sin opciones.",
             sent_at: "2026-10-12T21:45:50Z" }] : [], error: null };
           if (table !== "cithela_channel_inbox") throw Error("unexpected list");
-          return { data: [{ id: EVENT, external_event_id: "wamid.test", sender_name: "Test",
+          return { data: onlyVisible && dismissed ? [] : [{ id: EVENT, external_event_id: "wamid.test", sender_name: "Test",
             message_type: "text", text_body: text, status: "new", received_at: "2026-10-11T16:11:52Z" }], error: null };
         },
         async in(field, ids) {
@@ -442,3 +449,15 @@ test("if choice is no longer available, no booking or fabricated time", async ()
   assert.match(response.body.draft,/ya no está disponible/);
   assert.equal(h.calls.some(x=>x.args?.p_command==="appointment.create"),false);
 });
+
+ test("dismissal is tenant-authorized, idempotent and excluded from future lists", async () => {
+  const h = await harness();
+  assert.equal((await h.request("dismiss", OTHER)).status, 403);
+  assert.equal((await h.request("dismiss", TENANT, OTHER)).status, 404);
+  assert.equal((await h.request("dismiss")).body.code, "dismissed");
+  assert.equal((await h.request("dismiss")).body.code, "dismissed");
+  assert.equal((await h.request("list")).body.items.length, 0);
+  assert.equal((await h.request("prepare")).status, 404);
+  const operator = await harness({role:"operator"});
+  assert.equal((await operator.request("dismiss")).status, 403);
+ });
