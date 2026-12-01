@@ -4599,7 +4599,7 @@ let healthShortcutTenant=null,healthRequestBusy=false;
 async function requestProfessionalHealth(){
  const s=CithelaCloud.state(),tenantId=s.tenant?.id;
  if(!professionalCloudReady()||!tenantId||healthRequestBusy||!['owner','admin'].includes(s.membership?.role))return;
- if(!window.confirm(cithelaUiText('¿Solicitar el módulo de obras sociales?')))return;
+ if(!window.confirm(translateProfessionalUi('¿Solicitar el módulo de obras sociales?')))return;
  const button=$('cloud-health-request');healthRequestBusy=true;button.disabled=true;
  try{
    await CithelaCloud.requestHealthModule();
@@ -7097,7 +7097,7 @@ async function cloudInboxAction(eventId,action){
 async function cloudDismissWhatsappMessage(eventId){
   const tenantId=cloudWaInboxTenant();
   if(!tenantId||cloudWaBusy||cloudWaInboxFetching||!cloudWaMessages.has(eventId))return;
-  if(!window.confirm('¿Eliminar este mensaje de la bandeja? El historial de envíos se conserva.'))return;
+  if(!window.confirm(translateProfessionalUi('¿Eliminar este mensaje de la bandeja? El historial de envíos se conserva.')))return;
   cloudWaBusy=true;
   const status=$('cloud-wa-live-status');
   let dismissed=false;
@@ -7171,7 +7171,7 @@ function cloudWaUpdateCounts(items){
     ? 'Consultas sin responder de los últimos '+items.length+' mensajes.':
     cloudWaInboxFilter==='uncertain'
     ? 'Estos intentos requieren verificación manual: no los reenvíes sin comprobar su resultado en Meta.':
-    'Historial de los últimos '+items.length+' mensajes recibidos.';
+    cloudWaInboxFilter==='archived'?'Últimas consultas archivadas.':'Historial de los últimos '+items.length+' mensajes recibidos.';
   const nav=$('cloud-wa-tab');
   if(nav){
     nav.textContent='Mensajes'+(pending?' ('+pending+')':'');
@@ -7227,7 +7227,7 @@ function cloudWaMergeInboxItems(items,reopenId=null){
       ? 'No hay consultas sin responder entre los últimos 20 mensajes.'
       :cloudWaInboxFilter==='uncertain'
       ? 'No hay intentos sin confirmar entre los últimos 20 mensajes.'
-      :'Todavía no hay mensajes para mostrar.';
+      :cloudWaInboxFilter==='archived'?'No hay consultas archivadas.':'Todavía no hay mensajes para mostrar.';
   if(reopenId&&incoming.has(reopenId)&&visible.some(item=>item.id===reopenId)){
     const row=$('cloud-wa-event-'+reopenId);
     if(row)row.open=true;
