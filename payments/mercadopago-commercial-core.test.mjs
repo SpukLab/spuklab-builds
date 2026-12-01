@@ -52,4 +52,23 @@ test('worker reconciles exact signed invoice; simulated events never activate',a
  f.event.live_mode=false;assert.equal((await processRealPayment(args)).ok,false);assert.equal(writes,1);
 });
 
-test('mismatch diagnostics contain only failing field names and retain strict rejection',async()=>{const {verifyCommercialSubscription}=await import('./mercadopago-commercial-core.mjs');const f=fixture();f.subscription.payer_email='';f.subscription.application_id='wrong';const out=verifyCommercialSubscription(f.intent,f.subscription);assert.equal(out.ok,false);assert.deepEqual(out.failed_checks,['application','payer_email']);assert.equal(JSON.stringify(out).includes(f.intent.payer_email),false);});
+test('mismatch diagnostics contain only failing field names and retain strict rejection',async()=>{const {verifyCommercialSubscription}=await import('./mercadopago-commercial-core.mjs');const f=fixture();f.subscription.payer_email='other@example.invalid';f.subscription.application_id='wrong';const out=verifyCommercialSubscription(f.intent,f.subscription);assert.equal(out.ok,false);assert.deepEqual(out.failed_checks,['application','payer_email']);assert.equal(JSON.stringify(out).includes(f.intent.payer_email),false);});
+
+test('existing pending subscription with empty provider email recovers without creating another',async()=>{
+ const f=fixture();const intent={...f.intent,stage:'claimed',provider_subscription_id:null,payer_id:null};
+ const pending={...f.subscription,status:'pending',payer_email:'',init_point:'https://www.mercadopago.com.ar/checkout/v1/subscription/test'};
+ let writes=0;
+ const args={intent,claim:async()=>({code:'recover_only'}),create:async()=>{throw Error('must not POST');},recover:async()=>({complete:true,results:[pending]}),read:async()=>pending,link:async()=>{writes++;return {ok:true};}};
+ assert.equal((await prepareCommercialCheckout(args)).code,'checkout_ready');
+ assert.equal(writes,1);
+ for(const patch of [{payer_email:'other@example.invalid'},{application_id:'wrong'},{id:'different'},{collector_id:'wrong'},{auto_recurring:{...pending.auto_recurring,transaction_amount:999}}]){
+  args.read=async()=>({...pending,...patch});assert.equal((await prepareCommercialCheckout(args)).code,'subscription_mismatch');
+ }
+ assert.equal(writes,1);
+});
+test('empty subscription email is never sufficient for activation',()=>{
+ const f=fixture();f.subscription.payer_email='';delete f.buyer.email;
+ assert.equal(verifyCommercialPayment(f).code,'payer_email_unverified');
+ f.buyer.email=f.intent.payer_email;assert.equal(verifyCommercialPayment(f).ok,true);
+ f.subscription.payer_email='other@example.invalid';assert.equal(verifyCommercialPayment(f).ok,false);
+});
