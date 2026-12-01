@@ -469,14 +469,31 @@ textarea.inp{resize:vertical;min-height:72px;}
 #professional-health-settings[hidden],#cfg-section-professional-preferences[hidden]{display:none!important;}
 #professional-health-settings:not([hidden]){display:block;}
 /* CITHELA WhatsApp supervisory inbox: one collapsible thread per inbound event. */
-.cloud-wa-item{margin:9px 0;border:1px solid var(--border-color);border-radius:12px;background:var(--white);overflow:hidden}
+.cloud-wa-item{margin:6px 0;border:1px solid var(--border-color);border-radius:12px;background:var(--white);overflow:hidden}
 .cloud-wa-item[open]{border-color:var(--teal-mid)}
-.cloud-wa-item>summary{list-style:none;cursor:pointer;padding:13px 12px}
+.cloud-wa-item>summary{position:relative;list-style:none;cursor:pointer;overflow:hidden;touch-action:pan-y}
+.cloud-wa-face{position:relative;z-index:1;background:var(--white);padding:10px 9px;transform:translateX(var(--wa-offset,0px));transition:transform .18s ease;display:flex;gap:7px;align-items:center;min-width:0}
+.cloud-wa-face-main{flex:1;min-width:0}
+.cloud-wa-item>summary.wa-actions-open{--wa-offset:calc(-1 * min(216px, 79%))}
+.cloud-wa-item>summary.wa-dragging .cloud-wa-face{transition:none}
+.cloud-wa-actions{position:absolute;right:0;top:0;bottom:0;width:min(216px,79%);display:flex;visibility:hidden}
+.wa-actions-open .cloud-wa-actions,.wa-dragging .cloud-wa-actions{visibility:visible}
+.cloud-wa-actions button{flex:1;min-width:0;min-height:44px;border:0;padding:4px 3px;background:#526a79;color:white;font:inherit;font-size:.68rem;font-weight:600;cursor:pointer;overflow-wrap:anywhere}
+.cloud-wa-actions button:nth-child(2){background:#316e68}
+.cloud-wa-actions button:last-child{background:#a83d42}
+.cloud-wa-actions button:focus-visible,.cloud-wa-more:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.cloud-wa-more{flex:0 0 44px;min-height:44px;border:0;background:transparent;color:var(--teal2);font:inherit;font-size:1.1rem;cursor:pointer}
+.cloud-wa-item.unread .cloud-wa-item-head strong::before{content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--teal)}
+#cloud-wa-pilot .cloud-wa-filters{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0}
+#cloud-wa-pilot .cloud-wa-filters button{min-height:44px}
+.cloud-wa-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
+.cloud-wa-toolbar button{min-height:44px;border:0;background:transparent;color:var(--teal2);font:inherit;font-size:.76rem;font-weight:600;cursor:pointer}
+@media(prefers-reduced-motion:reduce){.cloud-wa-face{transition:none}}
 .cloud-wa-item>summary::-webkit-details-marker{display:none}
-.cloud-wa-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.cloud-wa-item-head strong{font-size:.82rem}
-.cloud-wa-item-time{font-size:.68rem;color:var(--ink3);margin-top:5px}
-.cloud-wa-item-snippet{font-size:.77rem;margin-top:7px;line-height:1.35;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cloud-wa-item-head{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.cloud-wa-item-head strong{font-size:.82rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cloud-wa-item-time{font-size:.65rem;color:var(--ink3);margin-top:3px}
+.cloud-wa-item-snippet{font-size:.76rem;margin-top:4px;line-height:1.35;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cloud-wa-label{font-size:.65rem;border-radius:99px;padding:5px 9px;white-space:nowrap;background:var(--surface-soft);color:var(--ink2)}
 .cloud-wa-label.sent{background:#e2f1ea;color:#246a58}
 .cloud-wa-label.unknown,.cloud-wa-label.sending{background:#fbf0df;color:#845827}
@@ -967,23 +984,24 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 
     <div id="p-medico-mensajes" class="pane">
       <p class="sh">Mensajes WhatsApp</p>
-      <p class="contact-note" style="margin-bottom:14px;">Bandeja supervisada: cada respuesta requiere tu aprobación. Elegir un horario por WhatsApp no reserva un turno; la confirmación se realiza desde la agenda.</p>
+      <p class="contact-note" style="margin-bottom:14px;">Las respuestas requieren aprobación. Los turnos se confirman en Agenda.</p>
       <details class="cithela-weekly-preset" id="cloud-wa-pilot" open style="display:none;margin:0;">
-        <summary>Bandeja de consultas ▾</summary>
+        <summary>Bandeja de consultas</summary>
         <div style="padding:4px 2px 14px;">
-          <p class="contact-note">Priorizamos las consultas sin responder. Los envíos y el historial permanecen disponibles en los otros filtros.</p>
+          
           <div class="cloud-wa-filters" role="group" aria-label="Filtrar mensajes WhatsApp">
             <button type="button" id="cloud-wa-filter-pending" aria-pressed="true" onclick="cloudWaSetFilter('pending')">Pendientes</button>
             <button type="button" id="cloud-wa-filter-uncertain" aria-pressed="false" onclick="cloudWaSetFilter('uncertain')">Revisar envíos</button>
             <button type="button" id="cloud-wa-filter-all" aria-pressed="false" onclick="cloudWaSetFilter('all')">Todos</button>
             <button type="button" id="cloud-wa-filter-archived" aria-pressed="false" onclick="cloudWaSetFilter('archived')">Archivados</button>
           </div>
-          <p id="cloud-wa-filter-hint" class="contact-note" role="status">Solo consultas sin responder de los últimos 20 mensajes.</p>
-          <button class="btn-main soft" type="button" onclick="cloudLoadWhatsappInbox()">Actualizar mensajes</button>
-          <p class="contact-note" style="margin-top:8px">Actualización cada 20 segundos mientras estés en esta pestaña.</p>
-          <p id="cloud-wa-live-status" class="contact-note" role="status"></p>
-          <p id="cloud-wa-counts" class="contact-note" role="status" style="margin:12px 0;"></p>
-          <div id="cloud-wa-list" aria-live="polite" style="margin-top:12px;"></div>
+          <div class="cloud-wa-toolbar">
+            <p id="cloud-wa-live-status" class="contact-note" role="status"></p>
+            <button type="button" onclick="cloudLoadWhatsappInbox()">Actualizar</button>
+          </div>
+          <p id="cloud-wa-counts" class="contact-note" role="status"></p>
+          <p id="cloud-wa-filter-hint" class="contact-note" role="status">Deslizá hacia la izquierda o tocá ···.</p>
+          <div id="cloud-wa-list" aria-live="polite" style="margin-top:6px;"></div>
         </div>
       </details>
     </div>
@@ -7041,14 +7059,14 @@ function cloudWaSetFilter(filter){
 
 function cloudWaStatusLabel(outbound){
   if(!outbound)return 'Sin responder';
-  if(outbound.status==='sent')return 'Aceptado por Meta';
-  if(outbound.status==='sending')return 'Envío en curso';
-  return 'Intento no confirmado';
+  if(outbound.status==='sent')return 'Enviado';
+  if(outbound.status==='sending')return 'Enviando';
+  return 'Revisar envío';
 }
 function cloudWaMessageMarkup(item){
   const id=item.id, outbound=item.outbound;
   const status=cloudWaStatusLabel(outbound);
-  const time=item.received_at?new Date(item.received_at).toLocaleString('es-AR'):'Fecha no disponible';
+  const time=item.received_at?new Date(item.received_at).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'Fecha no disponible';
   const text=String(item.text_body||'Mensaje no textual');
   const safeName=escHtml(item.sender_name||'Contacto WhatsApp');
   const pending=item.archived_at?'':outbound
@@ -7059,7 +7077,7 @@ function cloudWaMessageMarkup(item){
         ? 'Meta aceptó la solicitud de envío. La entrega final requiere confirmación aparte.'
         : 'Hay un intento registrado; no se permite reenviar este mensaje para evitar duplicados.')+
       '</p></div>'
-    : '<button class="btn-main soft" type="button" onclick="cloudPrepareWhatsappDraft(\''+id+'\')">Preparar respuesta a este mensaje</button>'+
+    : '<button class="btn-main soft" type="button" onclick="cloudPrepareWhatsappDraft(\''+id+'\')">Preparar respuesta</button>'+
       '<div id="cloud-wa-draft-box-'+id+'" class="cloud-wa-draft" hidden>'+
         '<strong>Respuesta propuesta para este mensaje</strong>'+
         '<div id="cloud-wa-draft-'+id+'" class="cloud-wa-reply-text" role="status"></div>'+
@@ -7072,20 +7090,24 @@ function cloudWaMessageMarkup(item){
         '<p id="cloud-wa-status-'+id+'" class="cloud-wa-status-line" role="status"></p>'+
       '</div>';
   const statusClass=outbound?.status==='sent'?'sent':outbound?.status==='unknown'?'unknown':outbound?.status==='sending'?'sending':'';
-  return '<details class="cloud-wa-item" id="cloud-wa-event-'+id+'">'+
-    '<summary><div class="cloud-wa-item-head"><strong>'+safeName+'</strong>'+
-    '<span class="cloud-wa-label '+statusClass+'">'+escHtml(status)+(item.read_at?'':' · No leído')+'</span></div>'+
+  const readAction=item.read_at?'unread':'read',archiveAction=item.archived_at?'restore':'archive';
+  const readLabel=item.read_at?'Marcar no leído':'Marcar leído',archiveLabel=item.archived_at?'Restaurar':'Archivar';
+  return '<details class="cloud-wa-item'+(item.read_at?'':' unread')+'" id="cloud-wa-event-'+id+'">'+
+    '<summary><div class="cloud-wa-actions" aria-label="Acciones del mensaje" aria-hidden="true">'+
+    '<button type="button" data-wa-action="'+readAction+'">'+readLabel+'</button>'+
+    '<button type="button" data-wa-action="'+archiveAction+'">'+archiveLabel+'</button>'+
+    '<button type="button" data-wa-action="dismiss">Eliminar</button></div>'+
+    '<div class="cloud-wa-face"><div class="cloud-wa-face-main"><div class="cloud-wa-item-head"><strong data-no-translate>'+safeName+'</strong>'+
+    '<span class="cloud-wa-label '+statusClass+'">'+escHtml(status)+'</span></div>'+
     '<div class="cloud-wa-item-snippet">'+escHtml(text)+'</div>'+
-    '<div class="cloud-wa-item-time">Recibido: '+escHtml(time)+' · Tocar para ver detalle</div></summary>'+
-    '<div class="cloud-wa-item-content"><strong>Mensaje original</strong>'+
-    '<div class="cloud-wa-message-quote">'+escHtml(text)+'</div>'+pending+
-     '<button class="btn-main soft" type="button" onclick="cloudInboxAction(\''+id+'\',\''+(item.read_at?'unread':'read')+'\')">'+(item.read_at?'Marcar como no leído':'Marcar como leído')+'</button>'+
-     '<button class="btn-main soft" type="button" onclick="cloudInboxAction(\''+id+'\',\''+(item.archived_at?'restore':'archive')+'\')">'+(item.archived_at?'Restaurar':'Archivar')+'</button>'+
-     '<button class="btn-main soft" type="button" style="margin-top:12px" onclick="cloudDismissWhatsappMessage(\''+id+'\')">Eliminar de la bandeja</button></div></details>';
+    '<div class="cloud-wa-item-time">'+escHtml(time)+'</div></div>'+
+    '<button class="cloud-wa-more" type="button" data-wa-more aria-expanded="false" aria-label="Acciones del mensaje">···</button></div></summary>'+
+    '<div class="cloud-wa-item-content"><div class="cloud-wa-message-quote">'+escHtml(text)+'</div>'+pending+'</div></details>';
 }
 async function cloudInboxAction(eventId,action){
   const tenantId=cloudWaInboxTenant();
   if(!tenantId||cloudWaBusy||cloudWaInboxFetching||!cloudWaMessages.has(eventId)||!['archive','restore','read','unread'].includes(action))return;
+  const reopen=$('cloud-wa-event-'+eventId)?.open?eventId:null;
   cloudWaBusy=true;
   try{
     const result=await CithelaCloud.whatsappReview({action,tenant_id:tenantId,event_id:eventId});
@@ -7093,7 +7115,7 @@ async function cloudInboxAction(eventId,action){
     if(result?.ok!==true)throw Error('update_failed');
     if(action==='archive'&&cloudWaPendingDraft?.event_id===eventId)cloudWaResetApproval();
   }catch{if(cloudWaInboxTenant()===tenantId)toast('No se pudo actualizar el mensaje');}
-  finally{cloudWaBusy=false;if(cloudWaInboxTenant()===tenantId)await cloudLoadWhatsappInbox(eventId,true);}
+  finally{cloudWaBusy=false;if(cloudWaInboxTenant()===tenantId)await cloudLoadWhatsappInbox(reopen,true);}
 }
 async function cloudDismissWhatsappMessage(eventId){
   const tenantId=cloudWaInboxTenant();
@@ -7158,8 +7180,7 @@ function cloudWaUpdateCounts(items){
   const replied=items.filter(x=>x.outbound?.status==='sent').length;
   const uncertain=items.filter(x=>x.outbound&&x.outbound.status!=='sent').length;
   const pending=items.length-replied-uncertain;
-  counts.textContent='Sin responder: '+pending+' · Meta aceptó: '+replied+
-    ' · Intentos sin confirmación: '+uncertain+' (últimos '+items.length+' mensajes)';
+  counts.textContent='Sin responder: '+pending+' · Enviados: '+replied+' · Revisar: '+uncertain;
   for(const filter of ['pending','uncertain','all','archived']){
     const button=$('cloud-wa-filter-'+filter);
     if(!button)continue;
@@ -7168,11 +7189,9 @@ function cloudWaUpdateCounts(items){
     button.setAttribute('aria-pressed',String(cloudWaInboxFilter===filter));
   }
   const hint=$('cloud-wa-filter-hint');
-  if(hint)hint.textContent=cloudWaInboxFilter==='pending'
-    ? 'Consultas sin responder de los últimos '+items.length+' mensajes.':
-    cloudWaInboxFilter==='uncertain'
-    ? 'Estos intentos requieren verificación manual: no los reenvíes sin comprobar su resultado en Meta.':
-    cloudWaInboxFilter==='archived'?'Últimas consultas archivadas.':'Historial de los últimos '+items.length+' mensajes recibidos.';
+  if(hint)hint.textContent=cloudWaInboxFilter==='uncertain'
+    ? 'Verificá estos envíos; no los reenvíes.':
+    'Deslizá hacia la izquierda o tocá ···.';
   const nav=$('cloud-wa-tab');
   if(nav){
     nav.textContent='Mensajes'+(pending?' ('+pending+')':'');
@@ -7254,18 +7273,81 @@ async function cloudLoadWhatsappInbox(reopenId=null,silent=false){
     cloudWaMergeInboxItems(items,reopenId);
     cloudWaUpdateCounts(items);
     cloudWaInboxLoaded=true;
-    if(status)status.textContent='Actualizado: '+new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'});
+    if(status)status.textContent='Actualizado '+new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hour12:false});
   }catch(err){
     if(status)status.textContent='No se pudo actualizar la bandeja. Podés intentar otra vez.';
     if(list&&!list.querySelector('.cloud-wa-item')&&!cloudWaInboxLoaded)
       list.textContent='No fue posible recuperar los mensajes.';
   }finally{cloudWaInboxFetching=false;}
 }
+function cloudWaSetActions(summary,open){
+  if(!summary)return;
+  summary.classList.toggle('wa-actions-open',open);
+  summary.querySelector('[data-wa-more]')?.setAttribute('aria-expanded',String(open));
+  summary.querySelector('.cloud-wa-actions')?.setAttribute('aria-hidden',String(!open));
+}
+function installCloudWaSwipe(){
+  const list=$('cloud-wa-list');
+  if(!list?.addEventListener||list.dataset.waSwipeInstalled)return;
+  list.dataset.waSwipeInstalled='1';
+  let gesture=null,blockClickUntil=0;
+  const closeOthers=except=>list.querySelectorAll('summary.wa-actions-open').forEach(s=>{if(s!==except)cloudWaSetActions(s,false);});
+  const summaryOf=e=>e.target.closest('.cloud-wa-item > summary');
+  list.addEventListener('pointerdown',e=>{
+    blockClickUntil=0;
+    const summary=summaryOf(e);
+    if(!summary||e.target.closest('button')||!e.isPrimary||e.button!==0)return;
+    gesture={summary,id:e.pointerId,x:e.clientX,y:e.clientY,open:summary.classList.contains('wa-actions-open'),drag:false};
+  });
+  list.addEventListener('pointermove',e=>{
+    const g=gesture;
+    if(!g||e.pointerId!==g.id)return;
+    const dx=e.clientX-g.x,dy=e.clientY-g.y;
+    if(!g.drag){
+      if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)){gesture=null;return;}
+      if(Math.abs(dx)<12||Math.abs(dx)<=Math.abs(dy)||(!g.open&&dx>0))return;
+      g.drag=true;closeOthers(g.summary);g.summary.classList.add('wa-dragging');
+      try{g.summary.setPointerCapture(e.pointerId);}catch{}
+    }
+    const width=g.summary.querySelector('.cloud-wa-actions').getBoundingClientRect().width;
+    const offset=Math.min(0,Math.max(-width,(g.open?-width:0)+dx));
+    g.summary.style.setProperty('--wa-offset',offset+'px');
+    if(e.cancelable)e.preventDefault();
+  });
+  const finish=(e,cancel=false)=>{
+    const g=gesture;if(!g||e.pointerId!==g.id)return;gesture=null;
+    if(!g.drag)return;
+    g.summary.classList.remove('wa-dragging');
+    g.summary.style.removeProperty('--wa-offset');
+    const dx=e.clientX-g.x;
+    const open=cancel?g.open:dx<-40?true:dx>40?false:g.open;
+    cloudWaSetActions(g.summary,open);
+    blockClickUntil=Date.now()+450;
+  };
+  list.addEventListener('pointerup',e=>finish(e));
+  list.addEventListener('pointercancel',e=>finish(e,true));
+  list.addEventListener('click',e=>{
+    const summary=summaryOf(e);if(!summary)return;
+    const action=e.target.closest('[data-wa-action]'),more=e.target.closest('[data-wa-more]');
+    if(Date.now()<blockClickUntil&&!action&&!more){e.preventDefault();e.stopPropagation();return;}
+    if(!action&&!more){closeOthers(summary);if(summary.classList.contains('wa-actions-open')){cloudWaSetActions(summary,false);e.preventDefault();}return;}
+    e.preventDefault();e.stopPropagation();
+    if(more){const open=!summary.classList.contains('wa-actions-open');closeOthers(summary);cloudWaSetActions(summary,open);return;}
+    if(!summary.classList.contains('wa-actions-open'))return;
+    const id=summary.parentElement.id.replace('cloud-wa-event-',''),kind=action.dataset.waAction;
+    cloudWaSetActions(summary,false);
+    if(kind==='dismiss')void cloudDismissWhatsappMessage(id);
+    else void cloudInboxAction(id,kind);
+  },true);
+  list.addEventListener('keydown',e=>{if(e.key==='Escape'){const summary=summaryOf(e);closeOthers(null);summary?.querySelector('[data-wa-more]')?.focus();}});
+  document.addEventListener('pointerdown',e=>{if(!list.contains(e.target))closeOthers(null);});
+}
 function installCloudWaInboxPolling(){
   if(cloudWaInboxPollingInstalled)return;
   cloudWaInboxPollingInstalled=true;
   const panel=$('cloud-wa-pilot');
   if(!panel)return;
+  installCloudWaSwipe();
   const tick=()=>{
     const pane=$('p-medico-mensajes');
     if(!pane?.classList.contains('on')||!panel.open||panel.style.display==='none'||
