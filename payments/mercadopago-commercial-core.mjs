@@ -23,7 +23,9 @@ export function commercialSubscriptionChecks(intent,sub){
   amount:minor(sub?.auto_recurring?.transaction_amount)===intent?.amount_minor,
   currency:sub?.auto_recurring?.currency_id==='ARS',
   frequency:Number(sub?.auto_recurring?.frequency)===1&&sub?.auto_recurring?.frequency_type==='months',
-  payer_email:sub?.payer_email==null||email(sub.payer_email)===email(intent?.payer_email),
+  // The provider may return an empty string instead of an omitted email.
+  // Neither is identity evidence; payment verification independently requires a match.
+  payer_email:sub?.payer_email==null||sub.payer_email===''||email(sub.payer_email)===email(intent?.payer_email),
   payer_id:(!intent?.payer_id||id(sub?.payer_id)===id(intent.payer_id))&&(!id(sub?.payer_id)||id(sub.payer_id)!==SELLER)
  };
 }
@@ -53,6 +55,7 @@ export async function prepareCommercialCheckout({intent,claim,create,read,recove
  }
  if(!subId(candidate?.id))return fail('provider_outcome_pending');
  const detail=await read(candidate.id);
+ if(detail?.id!==candidate.id)return fail('subscription_mismatch');
  const proof=verifyCommercialSubscription(intent,detail);
  if(!proof.ok)return proof;
  if(!['pending','authorized'].includes(proof.status))return fail('subscription_not_payable');
