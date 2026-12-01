@@ -452,6 +452,45 @@ const { pathToFileURL } = require('node:url');
         ['rescheduled','Turno reprogramado'],
         ['reminder','Recordatorio']
       ]);
+      // Exercise real inbox DOM without cloud requests or actual customer messages.
+      await page.evaluate(()=>{
+        document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));
+        document.getElementById('screen-medico').classList.add('active');
+        document.querySelectorAll('#screen-medico .pane').forEach(x=>x.classList.remove('on'));
+        document.getElementById('p-medico-mensajes').classList.add('on');
+        const panel=document.getElementById('cloud-wa-pilot');panel.style.display='block';panel.open=true;
+        const id='00000000-0000-4000-8000-000000000001';
+        document.getElementById('cloud-wa-list').innerHTML=cloudWaMessageMarkup({id,sender_name:'Contacto de prueba',text_body:'Consulta ficticia',received_at:'2026-12-01T10:00:00Z'});
+        installCloudWaSwipe();
+        window.waTestActions=[];
+        cloudInboxAction=(id,action)=>{window.waTestActions.push(action);};
+        cloudDismissWhatsappMessage=id=>{window.waTestActions.push('dismiss');};
+      });
+      const row=page.locator('.cloud-wa-item').first(),summary=row.locator('summary');
+      const more=row.locator('[data-wa-more]');
+      await more.scrollIntoViewIfNeeded();
+      await more.click();
+      assert.equal(await more.getAttribute('aria-expanded'),'true','desktop action menu opens');
+      await row.locator('[data-wa-action="read"]').click();
+      assert.deepEqual(await page.evaluate(()=>window.waTestActions),['read']);
+      assert.equal(await row.evaluate(el=>el.open),false,'action does not expand message');
+      const swipe=async(dx,dy=0)=>row.locator('.cloud-wa-face-main').evaluate((el,{dx,dy})=>{
+        const x=180,y=200;
+        const event=(type,x1,y1)=>new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:77,pointerType:'touch',isPrimary:true,button:0,clientX:x1,clientY:y1});
+        el.dispatchEvent(event('pointerdown',x,y));el.dispatchEvent(event('pointermove',x+dx,y+dy));el.dispatchEvent(event('pointerup',x+dx,y+dy));
+      },{dx,dy});
+      await swipe(-85);
+      assert.equal(await more.getAttribute('aria-expanded'),'true','left swipe reveals actions');
+      assert.deepEqual(await page.evaluate(()=>window.waTestActions),['read'],'swipe never executes an action');
+      await swipe(85);
+      assert.equal(await more.getAttribute('aria-expanded'),'false','right swipe closes actions');
+      await swipe(-15,90);
+      assert.equal(await more.getAttribute('aria-expanded'),'false','vertical scrolling does not reveal actions');
+      await more.click();
+      await row.locator('[data-wa-action="dismiss"]').click();
+      assert.deepEqual(await page.evaluate(()=>window.waTestActions),['read','dismiss']);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'inbox has no horizontal overflow');
+      console.log('PASS compact inbox swipe and menu '+width+'px');
       await page.close();
       // Prices and coverage is a separate page: UI locale must persist without live auth.
       const rates=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:1});
