@@ -976,6 +976,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
             <button type="button" id="cloud-wa-filter-pending" aria-pressed="true" onclick="cloudWaSetFilter('pending')">Pendientes</button>
             <button type="button" id="cloud-wa-filter-uncertain" aria-pressed="false" onclick="cloudWaSetFilter('uncertain')">Revisar envíos</button>
             <button type="button" id="cloud-wa-filter-all" aria-pressed="false" onclick="cloudWaSetFilter('all')">Todos</button>
+            <button type="button" id="cloud-wa-filter-archived" aria-pressed="false" onclick="cloudWaSetFilter('archived')">Archivados</button>
           </div>
           <p id="cloud-wa-filter-hint" class="contact-note" role="status">Solo consultas sin responder de los últimos 20 mensajes.</p>
           <button class="btn-main soft" type="button" onclick="cloudLoadWhatsappInbox()">Actualizar mensajes</button>
@@ -1211,6 +1212,9 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
         </select>
         <button class="btn-main" type="button" id="cloud-person-term-save" onclick="saveProfessionalPersonTerm()" disabled>Guardar preferencia</button>
         <p class="contact-note" id="cloud-person-term-status" role="status"></p>
+        <hr><p class="sh">Funciones adicionales</p>
+        <button class="btn-main soft" type="button" id="cloud-health-request" onclick="requestProfessionalHealth()" disabled>Solicitar obras sociales</button>
+        <p class="contact-note" id="cloud-health-request-status" role="status"></p>
       </div>
     </details>
 <details class="cithela-config-group" id="cfg-section-branding">
@@ -2245,6 +2249,15 @@ const CithelaCloud=(()=>{
     if(!current()||state.tenant?.person_term!==term)throw Error('No se pudo verificar la preferencia');
     return term;
   }
+  async function requestHealthModule(){
+    const tenantId=state.tenant?.id,userId=state.session?.user?.id;
+    if(!tenantId||!userId||!['owner','admin'].includes(state.membership?.role))throw Error('forbidden');
+    const c=await getClient();
+    if(state.tenant?.id!==tenantId||state.session?.user?.id!==userId)throw Error('session_changed');
+    const {data,error}=await c.rpc('cithela_request_health_module',{p_tenant_id:tenantId});
+    if(error||!data?.ok||state.tenant?.id!==tenantId||state.session?.user?.id!==userId)throw Error('request_failed');
+    return data;
+  }
   async function professionalPackages(){
     if(!state.session||!state.tenant?.id)throw Error('No hay establecimiento profesional activo.');
     const tenantId=state.tenant.id;
@@ -2747,7 +2760,7 @@ const CithelaCloud=(()=>{
     return snapshot();
   }
 
-  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,state:snapshot});
+  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,requestHealthModule,state:snapshot});
 })();
 window.CithelaCloud=CithelaCloud;
 
@@ -4582,21 +4595,37 @@ async function changeProfessionalBookingLanguage(field){
     }
   }
 }
-let healthShortcutTenant=null;
+let healthShortcutTenant=null,healthRequestBusy=false;
+async function requestProfessionalHealth(){
+ const s=CithelaCloud.state(),tenantId=s.tenant?.id;
+ if(!professionalCloudReady()||!tenantId||healthRequestBusy||!['owner','admin'].includes(s.membership?.role))return;
+ if(!window.confirm(cithelaUiText('¿Solicitar el módulo de obras sociales?')))return;
+ const button=$('cloud-health-request');healthRequestBusy=true;button.disabled=true;
+ try{
+   await CithelaCloud.requestHealthModule();
+   if(!professionalCloudReady()||CithelaCloud.state().tenant?.id!==tenantId)return;
+   toast('Solicitud registrada');healthShortcutTenant=null;
+ }catch{if(CithelaCloud.state().tenant?.id===tenantId)toast('No se pudo registrar la solicitud');}
+ finally{healthRequestBusy=false;const now=CithelaCloud.state();healthShortcutTenant=null;updateHealthShortcut(professionalCloudReady(),now.tenant,now.membership?.role);}
+}
 function updateHealthShortcut(active,tenant,role){
  const link=$('professional-health-settings');
- if(!link)return;
+ const button=$('cloud-health-request'),info=$('cloud-health-request-status');
+ if(!link||!button||!info)return;
  if(!active||!tenant?.id||!['owner','admin'].includes(role)){
+   button.disabled=true;info.textContent='';
    link.hidden=true;healthShortcutTenant=null;return;
  }
  if(healthShortcutTenant===tenant.id)return;
- healthShortcutTenant=tenant.id;link.hidden=true;
+ healthShortcutTenant=tenant.id;link.hidden=true;button.disabled=true;info.textContent='';
  CithelaCloud.professionalPackages().then(status=>{
    const now=CithelaCloud.state();
    if(now.tenant?.id!==tenant.id||!professionalCloudReady())return;
    const module=(status.modules||[]).find(item=>item.code==='salud');
    link.hidden=!['requested','pilot','active'].includes(module?.state);
- }).catch(()=>{if(CithelaCloud.state().tenant?.id===tenant.id)link.hidden=true;});
+   button.disabled=healthRequestBusy||!module||!link.hidden;
+   info.textContent=module?.state==='requested'?'Solicitud registrada; pendiente de activación.':!link.hidden?'Módulo solicitado o habilitado.':'Solicitalo solo si tu actividad lo requiere.';
+ }).catch(()=>{if(CithelaCloud.state().tenant?.id===tenant.id){link.hidden=true;button.disabled=true;info.textContent='No se pudo consultar el módulo.';healthShortcutTenant=null;}});
 }
 function applyAgendaFoldsMode(active){
   const panel=$('agenda-weekly-details');
@@ -6992,13 +7021,16 @@ let cloudWaPendingDraft=null;
 let cloudWaMessages=new Map();
 let cloudWaInboxFilter='pending';
 function cloudWaIsVisible(item){
+  if(cloudWaInboxFilter==='archived')return !!item.archived_at;
+  if(item.archived_at)return false;
   if(cloudWaPendingDraft?.event_id===item.id)return true;
   if(cloudWaInboxFilter==='pending')return !item.outbound;
   if(cloudWaInboxFilter==='uncertain')return !!item.outbound&&item.outbound.status!=='sent';
   return true;
 }
 function cloudWaSetFilter(filter){
-  if(!['pending','uncertain','all'].includes(filter))return;
+  if(!['pending','uncertain','all','archived'].includes(filter))return;
+  if(cloudWaPendingDraft&&filter==='archived')cloudWaResetApproval();
   cloudWaInboxFilter=filter;
   const items=[...cloudWaMessages.values()].sort((a,b)=>
     Date.parse(b.received_at||0)-Date.parse(a.received_at||0));
@@ -7018,7 +7050,7 @@ function cloudWaMessageMarkup(item){
   const time=item.received_at?new Date(item.received_at).toLocaleString('es-AR'):'Fecha no disponible';
   const text=String(item.text_body||'Mensaje no textual');
   const safeName=escHtml(item.sender_name||'Contacto WhatsApp');
-  const pending=outbound
+  const pending=item.archived_at?'':outbound
     ? '<div class="cloud-wa-draft"><strong>Respuesta vinculada a este mensaje</strong>'+
       '<div class="cloud-wa-reply-text">'+escHtml(outbound.reply_text||'Respuesta no disponible')+'</div>'+
       '<p class="cloud-wa-status-line">'+
@@ -7041,12 +7073,26 @@ function cloudWaMessageMarkup(item){
   const statusClass=outbound?.status==='sent'?'sent':outbound?.status==='unknown'?'unknown':outbound?.status==='sending'?'sending':'';
   return '<details class="cloud-wa-item" id="cloud-wa-event-'+id+'">'+
     '<summary><div class="cloud-wa-item-head"><strong>'+safeName+'</strong>'+
-    '<span class="cloud-wa-label '+statusClass+'">'+escHtml(status)+'</span></div>'+
+    '<span class="cloud-wa-label '+statusClass+'">'+escHtml(status)+(item.read_at?'':' · No leído')+'</span></div>'+
     '<div class="cloud-wa-item-snippet">'+escHtml(text)+'</div>'+
     '<div class="cloud-wa-item-time">Recibido: '+escHtml(time)+' · Tocar para ver detalle</div></summary>'+
     '<div class="cloud-wa-item-content"><strong>Mensaje original</strong>'+
     '<div class="cloud-wa-message-quote">'+escHtml(text)+'</div>'+pending+
+     '<button class="btn-main soft" type="button" onclick="cloudInboxAction(\''+id+'\',\''+(item.read_at?'unread':'read')+'\')">'+(item.read_at?'Marcar como no leído':'Marcar como leído')+'</button>'+
+     '<button class="btn-main soft" type="button" onclick="cloudInboxAction(\''+id+'\',\''+(item.archived_at?'restore':'archive')+'\')">'+(item.archived_at?'Restaurar':'Archivar')+'</button>'+
      '<button class="btn-main soft" type="button" style="margin-top:12px" onclick="cloudDismissWhatsappMessage(\''+id+'\')">Eliminar de la bandeja</button></div></details>';
+}
+async function cloudInboxAction(eventId,action){
+  const tenantId=cloudWaInboxTenant();
+  if(!tenantId||cloudWaBusy||cloudWaInboxFetching||!cloudWaMessages.has(eventId)||!['archive','restore','read','unread'].includes(action))return;
+  cloudWaBusy=true;
+  try{
+    const result=await CithelaCloud.whatsappReview({action,tenant_id:tenantId,event_id:eventId});
+    if(cloudWaInboxTenant()!==tenantId)return;
+    if(result?.ok!==true)throw Error('update_failed');
+    if(action==='archive'&&cloudWaPendingDraft?.event_id===eventId)cloudWaResetApproval();
+  }catch{if(cloudWaInboxTenant()===tenantId)toast('No se pudo actualizar el mensaje');}
+  finally{cloudWaBusy=false;if(cloudWaInboxTenant()===tenantId)await cloudLoadWhatsappInbox(eventId,true);}
 }
 async function cloudDismissWhatsappMessage(eventId){
   const tenantId=cloudWaInboxTenant();
@@ -7106,16 +7152,18 @@ function cloudWaInboxResetForTenant(tenantId){
 function cloudWaUpdateCounts(items){
   const counts=$('cloud-wa-counts');
   if(!counts)return;
+  const archived=items.filter(x=>x.archived_at).length;
+  items=items.filter(x=>!x.archived_at);
   const replied=items.filter(x=>x.outbound?.status==='sent').length;
   const uncertain=items.filter(x=>x.outbound&&x.outbound.status!=='sent').length;
   const pending=items.length-replied-uncertain;
   counts.textContent='Sin responder: '+pending+' · Meta aceptó: '+replied+
     ' · Intentos sin confirmación: '+uncertain+' (últimos '+items.length+' mensajes)';
-  for(const filter of ['pending','uncertain','all']){
+  for(const filter of ['pending','uncertain','all','archived']){
     const button=$('cloud-wa-filter-'+filter);
     if(!button)continue;
-    const number=filter==='pending'?pending:filter==='uncertain'?uncertain:items.length;
-    button.textContent=(filter==='pending'?'Pendientes':filter==='uncertain'?'Revisar envíos':'Todos')+' ('+number+')';
+    const number=filter==='archived'?archived:filter==='pending'?pending:filter==='uncertain'?uncertain:items.length;
+    button.textContent=(filter==='pending'?'Pendientes':filter==='uncertain'?'Revisar envíos':filter==='archived'?'Archivados':'Todos')+' ('+number+')';
     button.setAttribute('aria-pressed',String(cloudWaInboxFilter===filter));
   }
   const hint=$('cloud-wa-filter-hint');
@@ -7148,6 +7196,7 @@ function cloudWaMergeInboxItems(items,reopenId=null){
   if(!list)return;
   const previous=cloudWaMessages;
   const incoming=new Map(items.map(x=>[x.id,x]));
+  if(cloudWaPendingDraft&&!items.some(x=>x.id===cloudWaPendingDraft.event_id&&!x.archived_at))cloudWaResetApproval();
   const visible=items.filter(cloudWaIsVisible);
   if(!items.length){
     list.textContent='Todavía no hay mensajes recibidos.';
@@ -7159,11 +7208,11 @@ function cloudWaMergeInboxItems(items,reopenId=null){
     const row=$('cloud-wa-event-'+item.id);
     if(!row){cloudWaReplaceRow(item,item.id===reopenId);continue;}
     const old=previous.get(item.id);
-    const changed=(old?.outbound?.status||'')!==(item.outbound?.status||'')||
+    const changed=!!old?.read_at!==!!item.read_at||!!old?.archived_at!==!!item.archived_at||(old?.outbound?.status||'')!==(item.outbound?.status||'')||
       (old?.outbound?.reply_text||'')!==(item.outbound?.reply_text||'');
     if(!changed)continue;
     // Another operator may have already sent it; discard only that obsolete approval.
-    if(cloudWaPendingDraft?.event_id===item.id&&item.outbound)cloudWaResetApproval();
+    if(cloudWaPendingDraft?.event_id===item.id&&(item.outbound||item.archived_at))cloudWaResetApproval();
     if(cloudWaPendingDraft?.event_id===item.id)continue;
     cloudWaReplaceRow(item,row.open||item.id===reopenId);
   }
