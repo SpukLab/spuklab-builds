@@ -1443,15 +1443,15 @@ function tickRhythm(entity,until){var eng=entity.rhy;if(!eng||eng.mode==='none')
   if(eng.mode==='grid'){tickGrid(entity,eng,until);}else if(eng.mode==='density'){tickDensity(entity,eng,until);}else if(eng.mode==='burst'){tickBurst(entity,eng,until);}else if(eng.mode==='probability'){tickProbability(entity,eng,until);}else if(eng.mode==='euclidean'){tickEuclidean(entity,eng,until);}
   var _fired=(rtrace._fireCount||0)-_fireBefore;
   rtraceTick(entity,eng,_fired);}
-function tickGrid(entity,eng,until){var fs=_fireStatsFor(entity);var buf=getBuffer(entity);if(buf){_fireTraceNote(entity,fs,buf);}var sd=rhyStepDur(),steps=rhyGridSteps(eng),swing=rhyGridSwing(eng);while(eng.nextTime<until){var si=eng.stepIdx%steps;if(si<eng.pattern.length&&eng.pattern[si]===1){fs.planned++;var swOff=(si%2===1)?swing*sd*.5:0;var ft=eng.nextTime+swOff;if(ft>=audioCtx.currentTime-.01){fs.fired++;fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,ft));}else{fs.tooLateGuard++;}}eng.stepIdx++;eng.nextTime+=sd;}}
-function tickDensity(entity,eng,until){var epb=rhyDensAmt(eng)/100*16;if(epb<=0){eng.nextTime=until+1;return;}var rate=epb*state.bpm/(60*4);while(eng.nextTime<until){fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,eng.nextTime));var base=1/rate;eng.nextTime+=Math.max(.02,base*(1+(Math.random()*2-1)*rhyDensVar(eng)/100*.8));}}
-function tickBurst(entity,eng,until){while(eng.burstLeft>0&&eng.burstNext<until){fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,eng.burstNext));eng.burstLeft--;eng.burstNext+=rhyBurstSpd(eng);}if(eng.burstLeft>0){return;}var bd=(60/state.bpm);while(eng.nextTime<until){if(Math.random()<.45){eng.burstLeft=rhyBurstCount(eng);eng.burstNext=eng.nextTime;while(eng.burstLeft>0&&eng.burstNext<until){fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,eng.burstNext));eng.burstLeft--;eng.burstNext+=rhyBurstSpd(eng);}if(eng.burstLeft>0){eng.nextTime+=bd*2;return;}}eng.nextTime+=bd*2;}}
-function tickProbability(entity,eng,until){var res=rhyProbResol(eng),sd=(60/state.bpm)/(res/4),chance=rhyProbChance(eng);while(eng.nextTime<until){if(Math.random()<chance){fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,eng.nextTime));}eng.nextTime+=sd;}}
+function tickGrid(entity,eng,until){var fs=_fireStatsFor(entity);var buf=getBuffer(entity);if(buf){_fireTraceNote(entity,fs,buf);}var sd=rhyStepDur(),steps=rhyGridSteps(eng),swing=rhyGridSwing(eng);while(eng.nextTime<until){var si=eng.stepIdx%steps;if(si<eng.pattern.length&&eng.pattern[si]===1){fs.planned++;var swOff=(si%2===1)?swing*sd*.5:0;var ft=eng.nextTime+swOff;if(ft>=rhythmClock()-.01){fs.fired++;fireRhythmEvent(entity,Math.max(rhythmClock()+.001,ft));}else{fs.tooLateGuard++;}}eng.stepIdx++;eng.nextTime+=sd;}}
+function tickDensity(entity,eng,until){var epb=rhyDensAmt(eng)/100*16;if(epb<=0){eng.nextTime=until+1;return;}var rate=epb*state.bpm/(60*4);while(eng.nextTime<until){fireRhythmEvent(entity,Math.max(rhythmClock()+.001,eng.nextTime));var base=1/rate;eng.nextTime+=Math.max(.02,base*(1+(Math.random()*2-1)*rhyDensVar(eng)/100*.8));}}
+function tickBurst(entity,eng,until){while(eng.burstLeft>0&&eng.burstNext<until){fireRhythmEvent(entity,Math.max(rhythmClock()+.001,eng.burstNext));eng.burstLeft--;eng.burstNext+=rhyBurstSpd(eng);}if(eng.burstLeft>0){return;}var bd=(60/state.bpm);while(eng.nextTime<until){if(Math.random()<.45){eng.burstLeft=rhyBurstCount(eng);eng.burstNext=eng.nextTime;while(eng.burstLeft>0&&eng.burstNext<until){fireRhythmEvent(entity,Math.max(rhythmClock()+.001,eng.burstNext));eng.burstLeft--;eng.burstNext+=rhyBurstSpd(eng);}if(eng.burstLeft>0){eng.nextTime+=bd*2;return;}}eng.nextTime+=bd*2;}}
+function tickProbability(entity,eng,until){var res=rhyProbResol(eng),sd=(60/state.bpm)/(res/4),chance=rhyProbChance(eng);while(eng.nextTime<until){if(Math.random()<chance){fireRhythmEvent(entity,Math.max(rhythmClock()+.001,eng.nextTime));}eng.nextTime+=sd;}}
 // Regenera euclidPattern desde los params actuales (para EDIT). No toca AUTO.
 function regenEuclidEditable(eng){
   eng.euclidPattern=buildEuclidPat(eng).slice();
 }
-function tickEuclidean(entity,eng,until){var pat=(eng.euclidEdit&&eng.euclidPattern&&eng.euclidPattern.length)?eng.euclidPattern:buildEuclidPat(eng),n=pat.length,sd=rhyStepDur();while(eng.nextTime<until){if(pat[eng.stepIdx%n]){fireRhythmEvent(entity,Math.max(audioCtx.currentTime+.001,eng.nextTime));}eng.stepIdx++;eng.nextTime+=sd;}}
+function tickEuclidean(entity,eng,until){var pat=(eng.euclidEdit&&eng.euclidPattern&&eng.euclidPattern.length)?eng.euclidPattern:buildEuclidPat(eng),n=pat.length,sd=rhyStepDur();while(eng.nextTime<until){if(pat[eng.stepIdx%n]){fireRhythmEvent(entity,Math.max(rhythmClock()+.001,eng.nextTime));}eng.stepIdx++;eng.nextTime+=sd;}}
 
 
 // ============================================================
@@ -3087,12 +3087,13 @@ function _v2RunAll(){
 }
 
 // Restricted offline dry export. Unsupported takes retain the original replay path.
-var _fastDryScheduling=false,_fastDryBusy=false;
+var _fastDryScheduling=false,_fastDryBusy=false,_fastDryTime=0;
+function rhythmClock(){return _fastDryScheduling?_fastDryTime:audioCtx.currentTime;}
 function fastDryEligible(take){
   return !!(take&&take.initialState&&take.initialState.entities&&take.initialState.entities.length===4&&
     take.events&&take.events.length===0&&take.duration>0&&take.duration<=120&&
     take.initialState.entities.every(function(e){
-      return (e.view==='loop'||e.view==='freeze')&&(!e.rhy||['none','grid','euclidean'].indexOf(e.rhy.mode)>=0)&&
+      return (['loop','freeze','grain','drift','slice'].indexOf(e.view)>=0)&&(!e.rhy||['none','grid','euclidean','density','burst','probability'].indexOf(e.rhy.mode)>=0)&&
         (!e.auto||e.auto==='off')&&(!e.space||e.space==='off')&&
         (!e.focusResponse||e.focusResponse==='none')&&materialPool[e.materialId]&&materialPool[e.materialId].buffer;
     }));
@@ -3112,7 +3113,7 @@ async function fastDryExport(take){
     var ctx=new C(8,frames,sr),merger=ctx.createChannelMerger(8);
     merger.connect(ctx.destination);
     try{
-      _fastDryScheduling=true;
+      _fastDryScheduling=true;_fastDryTime=0;
       audioCtx=ctx;masterMix=ctx.createGain();convolver=ctx.createGain();glbDelay=ctx.createGain();
       state=Object.assign({},saved.state,take.initialState);running=true;
       entities=take.initialState.entities.map(function(d,i){
@@ -3130,11 +3131,14 @@ async function fastDryExport(take){
         e.gainNode.gain.value=e.level*activityMultiplier(e);
         var split=ctx.createChannelSplitter(2);e.gainNode.connect(split);
         split.connect(merger,0,i*2);split.connect(merger,1,i*2+1);
-        startContinuousView(e);
+        e.nextTime=.05+i*.02;buildSegmentsForEntity(e);
+        if(isContinuousView(e.view)){startContinuousView(e);}
         if(e.srcNode){e.srcNode.stop(take.duration);}
       });
-      for(var t=0;t<take.duration;t+=lookahead){
-        entities.forEach(function(e){if(!e.mute&&e.rhy.mode!=='none'){tickRhythm(e,Math.min(t+lookahead,take.duration));}});
+      for(var t=0;t<take.duration;t+=.025){
+        _fastDryTime=t;
+        var until=Math.min(t+lookahead,take.duration);
+        entities.forEach(function(e){if(e.mute){return;}if(e.rhy.mode!=='none'){tickRhythm(e,until);}else if(e.view==='grain'){tickGrain(e,until);}else if(e.view==='drift'){tickDrift(e,until);}else if(e.view==='slice'){tickSlice(e,until);}});
       }
     }finally{
       audioCtx=saved.ctx;masterMix=saved.mm;convolver=saved.cv;glbDelay=saved.gd;entities=saved.entities;state=saved.state;running=saved.running;_fastDryScheduling=false;
