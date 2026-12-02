@@ -539,6 +539,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <div id="transport"><button id="btnPlay" disabled>PLAY</button><button id="btnStop" disabled style="letter-spacing:0.05em;">STOP</button></div>
   <button id="btnQueue">QUEUE (0)</button>
   <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
+  <button id="btnCaptureLast" disabled title="Guardar los últimos 30 segundos de audio">CAPTURE LAST</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
   <button id="btnPanic" title="Detener todo">PANIC</button><button id="btnFreezeTop" title="Congelar parámetros">FREEZE</button>
   <div class="topSec"><span class="lbl">BPM</span><input type="number" id="bpmInput" min="40" max="220" value="120" style="width:48px;"></div>
@@ -1360,6 +1361,7 @@ function initAudio(){
   masterMix=audioCtx.createGain();masterMix.gain.value=.8;convolver=audioCtx.createConvolver();convolver.buffer=buildReverbIR(audioCtx);wetGain=audioCtx.createGain();wetGain.gain.value=.15;limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-3;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.001;limiter.release.value=.12;
   glbFilter=audioCtx.createBiquadFilter();glbFilter.type='lowpass';glbFilter.frequency.value=20000;glbFilter.Q.value=.5;glbDelay=audioCtx.createDelay(5.0);glbDelay.delayTime.value=.375;glbDelayFB=audioCtx.createGain();glbDelayFB.gain.value=.35;glbDelayWet=audioCtx.createGain();glbDelayWet.gain.value=0;masterMix.connect(glbFilter);glbFilter.connect(limiter);masterMix.connect(convolver);convolver.connect(wetGain);wetGain.connect(limiter);masterMix.connect(glbDelay);glbDelay.connect(glbDelayFB);glbDelayFB.connect(glbDelay);glbDelay.connect(glbDelayWet);glbDelayWet.connect(limiter);masterGain=audioCtx.createGain();masterGain.gain.value=1;limiter.connect(masterGain);masterGain.connect(audioCtx.destination);
   var i=0;while(i<entities.length){buildEntityGraph(entities[i]);i++;}buildDefaultBuffers();
+  initCaptureLast();
 }
 function makeDriveCurve(amount){var n=512,curve=new Float32Array(n);var k=amount<.01?0.001:amount*8;for(var i=0;i<n;i++){var x=(i*2/(n-1))-1;curve[i]=amount<.01?x:Math.tanh(x*k)/Math.tanh(k);}return curve;}
 function buildEntityGraph(entity){entity.filterNode=audioCtx.createBiquadFilter();entity.filterNode.type='lowpass';entity.filterNode.frequency.value=filterNormToHz(entity.filterNorm);entity.filterNode.Q.value=.8;entity.dnaFilter=audioCtx.createBiquadFilter();entity.dnaFilter.type='lowpass';entity.dnaFilter.frequency.value=20000;entity.dnaFilter.Q.value=0.5;entity.driveNode=audioCtx.createWaveShaper();entity.driveNode.curve=makeDriveCurveForModel(entity.drive||0,entity.driveModel||'soft');entity.driveNode.oversample='2x';entity.panNode=audioCtx.createStereoPanner();entity.panNode.pan.value=0;entity.gainNode=audioCtx.createGain();entity.gainNode.gain.value=entity.level;entity.spaceIn=audioCtx.createGain();entity.spaceIn.gain.value=1;entity.spacePanA=audioCtx.createStereoPanner();entity.spacePanA.pan.value=entity.pan;entity.spacePanB=audioCtx.createStereoPanner();entity.spacePanB.pan.value=0;entity.spaceDelayA=audioCtx.createDelay(0.05);entity.spaceDelayA.delayTime.value=0;entity.spaceDelayB=audioCtx.createDelay(0.05);entity.spaceDelayB.delayTime.value=0;entity.spaceGainA=audioCtx.createGain();entity.spaceGainA.gain.value=1;entity.spaceGainB=audioCtx.createGain();entity.spaceGainB.gain.value=0;entity.filterNode.connect(entity.dnaFilter);entity.dnaFilter.connect(entity.driveNode);entity.driveNode.connect(entity.panNode);entity.panNode.connect(entity.spaceIn);entity.spaceIn.connect(entity.spaceDelayA);entity.spaceDelayA.connect(entity.spacePanA);entity.spacePanA.connect(entity.spaceGainA);entity.spaceGainA.connect(entity.gainNode);entity.spaceIn.connect(entity.spaceDelayB);entity.spaceDelayB.connect(entity.spacePanB);entity.spacePanB.connect(entity.spaceGainB);entity.spaceGainB.connect(entity.gainNode);entity.gainNode.connect(masterMix);applySpaceMode(entity);entity.reverbSend=audioCtx.createGain();entity.reverbSend.gain.value=entity.reverbSendLevel||0;entity.gainNode.connect(entity.reverbSend);entity.reverbSend.connect(convolver);entity.delaySend=audioCtx.createGain();entity.delaySend.gain.value=entity.delaySendLevel||0;entity.gainNode.connect(entity.delaySend);if(glbDelay){entity.delaySend.connect(glbDelay);}}
@@ -3250,6 +3252,39 @@ function encodeWAV(lData,rData,sampleRate){
     view.setFloat32(off,rData[i],true);off+=4;
   }
   return buf; // ArrayBuffer
+}
+// Retrospective master audio: bounded stereo ring, no replay or random regeneration.
+var captureLastAudio=null;
+function initCaptureLast(){
+  var btn=document.getElementById('btnCaptureLast');
+  if(!btn||!audioCtx||!limiter||captureLastAudio){return;}
+  try{
+    var sr=audioCtx.sampleRate,n=Math.ceil(sr*30);
+    var ring={l:new Float32Array(n),r:new Float32Array(n),pos:0,count:0,sr:sr};
+    var node=audioCtx.createScriptProcessor(4096,2,2);
+    var sink=audioCtx.createGain();sink.gain.value=0;
+    node.onaudioprocess=function(ev){
+      if(captureEngine.replaying){ring.pos=0;ring.count=0;return;}
+      var l=ev.inputBuffer.getChannelData(0),r=ev.inputBuffer.getChannelData(1);
+      for(var i=0;i<l.length;i++){ring.l[ring.pos]=l[i];ring.r[ring.pos]=r[i];ring.pos=(ring.pos+1)%n;}
+      ring.count=Math.min(n,ring.count+l.length);
+    };
+    masterGain.connect(node);node.connect(sink);sink.connect(audioCtx.destination);
+    ring.node=node;ring.sink=sink;captureLastAudio=ring;
+    btn.disabled=false;btn.addEventListener('click',saveCaptureLast);
+  }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
+}
+function saveCaptureLast(){
+  var q=captureLastAudio;
+  if(captureEngine.replaying||!q||!q.count){setStatus('CAPTURE LAST: sin audio disponible');return;}
+  var n=q.l.length,start=(q.pos-q.count+n)%n;
+  var l=new Float32Array(q.count),r=new Float32Array(q.count);
+  for(var i=0;i<q.count;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];}
+  var url=URL.createObjectURL(encodeWAVBlob(l,r,q.sr));
+  var a=document.createElement('a');a.href=url;a.download='spkfields_last_'+new Date().toISOString().replace(/[:.]/g,'-')+'.wav';
+  document.body.appendChild(a);a.click();document.body.removeChild(a);
+  setTimeout(function(){URL.revokeObjectURL(url);},10000);
+  setStatus('CAPTURE LAST — '+(q.count/q.sr).toFixed(1)+'s de audio');
 }
 function encodeWAVBlob(lData,rData,sampleRate){
   return new Blob([encodeWAV(lData,rData,sampleRate)],{type:'audio/wav'});
