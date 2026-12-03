@@ -5,7 +5,7 @@ const origin="https://spuklab.github.io";
 const headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS","Cache-Control":"no-store","Vary":"Origin"};
 const reply=(status:number,data:object)=>Response.json(data,{status,headers});
 const env=(name:string)=>Deno.env.get(name)?.trim()||"";
-async function isRenewalCanceled(db:ReturnType<typeof createClient>,tenantId:string,ownerId:string){
+async function isRenewalCanceled(db:ReturnType<typeof createClient<any>>,tenantId:string,ownerId:string){
  try{
   const token=env("CITHELA_MP_PROD_ACCESS_TOKEN");
   if(!token)return false;
