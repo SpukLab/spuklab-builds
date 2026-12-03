@@ -4344,6 +4344,8 @@ async function logout(){
   patientLinkedPhonePending=null;patientLinkedPhoneBusy=false;
   patientSharedDrafts.clear();patientSharedOpen.clear();
   hideVisiblePasswords();
+  const quickResult=$('nt-person-invite-result');if(quickResult){quickResult.replaceChildren();quickResult.quickInviteRequest=null;quickResult.dataset.inviteKey='';}
+  const savedPerson=$('person-created-next');if(savedPerson){savedPerson.hidden=true;savedPerson.replaceChildren();}
   me={};
   scr('login');applyCithelaTheme('sage');applyBranding();
   if(CithelaCloud.state().signedIn){
@@ -6142,8 +6144,8 @@ function ntSyncQuickInvite(){
   if(!btn||!el)return;
   const personId=$('nt-pac')?.value||'',tenantId=professionalCloudReady()?CithelaCloud.state().tenant?.id:'';
   const allowed=professionalCloudWritable()&&/^\+[1-9][0-9]{7,14}$/.test(cloudPersonById(personId)?.tel||'');
-  const key=allowed?tenantId+':'+personId:'';
-  if(el.dataset.inviteKey!==key){el.replaceChildren();el.dataset.inviteKey=key;btn.disabled=false;}
+  const key=allowed?tenantId+':'+personId+':'+cloudPersonById(personId).tel:'';
+  if(el.dataset.inviteKey!==key){el.replaceChildren();el.dataset.inviteKey=key;el.quickInviteRequest=null;btn.disabled=false;btn.textContent=window.CithelaUiLocale?.get()==='en'?'Invite via WhatsApp':'Invitar por WhatsApp';}
   btn.hidden=!allowed;btn.style.display=allowed?'':'none';
 }
 async function quickPersonInvite(personId,resultId,buttonId){
@@ -6151,11 +6153,12 @@ async function quickPersonInvite(personId,resultId,buttonId){
   const tenantId=CithelaCloud.state().tenant.id;
   const p=cloudPersonById(personId),el=$(resultId),btn=$(buttonId);
   if(!el||!btn||btn.disabled||!/^\+[1-9][0-9]{7,14}$/.test(p?.tel||''))return;
-  const key=tenantId+':'+personId;
-  el.dataset.inviteKey=key;
+  const key=tenantId+':'+personId+':'+p.tel;
+  const userId=CithelaCloud.state().userId,request={};
+  el.dataset.inviteKey=key;el.quickInviteRequest=request;
   const en=window.CithelaUiLocale?.get()==='en';
-  const stillHere=()=>el.isConnected&&btn.isConnected&&el.dataset.inviteKey===key&&professionalCloudWritable()&&
-    CithelaCloud.state().tenant?.id===tenantId&&cloudPersonById(personId)?.tel===p.tel&&
+  const stillHere=()=>el.isConnected&&btn.isConnected&&el.dataset.inviteKey===key&&el.quickInviteRequest===request&&professionalCloudWritable()&&
+    CithelaCloud.state().userId===userId&&CithelaCloud.state().tenant?.id===tenantId&&cloudPersonById(personId)?.tel===p.tel&&
     (resultId==='nt-person-invite-result'?$('nt-pac')?.value===String(personId):!$('person-created-next')?.hidden&&personCreatedTenant===tenantId);
   btn.disabled=true;el.textContent=en?'Preparing invitation…':'Preparando invitación…';
   try{
@@ -6170,12 +6173,13 @@ async function quickPersonInvite(personId,resultId,buttonId){
     });
     const note=document.createElement('p');note.className='contact-note';note.textContent=en?'Invitation ready · 48 hours · One booking. Verify the recipient.':'Invitación lista · 48 h · Una reserva. Verificá el destinatario.';
     el.replaceChildren(note,share);
+    btn.textContent=en?'Generate new link':'Generar nuevo enlace';
   }catch(e){
     if(!stillHere())return;
     const code=String(e?.message||'');
     const messages=en?{not_available:'Online booking must be enabled.',rate_limited:'Hourly invitation limit reached. Try again later.',forbidden:'Your account cannot issue invitations.',invalid_phone:'Save a valid WhatsApp number first.'}:{not_available:'La agenda online debe estar habilitada.',rate_limited:'Límite de invitaciones por hora alcanzado. Reintentá más tarde.',forbidden:'Tu cuenta no tiene permiso para generar invitaciones.',invalid_phone:'Guardá un WhatsApp válido en la ficha.'};
     el.textContent=messages[code]||(en?'Contact saved. Invitation could not be prepared. Retry.':'Persona guardada. No se pudo preparar la invitación. Reintentá.');
-  }finally{if(el.isConnected&&btn.isConnected&&el.dataset.inviteKey===key)btn.disabled=false;}
+  }finally{if(el.isConnected&&btn.isConnected&&el.quickInviteRequest===request)btn.disabled=false;}
 }
 
 let personCreateBusy=false;
@@ -6546,6 +6550,7 @@ function fillNT(){
     svc.innerHTML=(s.services||[]).map(x=>`<option value="${x.id}">${escHtml(x.name)} · ${x.duration_min} min</option>`).join('');
     res.innerHTML=(s.resources||[]).map(x=>`<option value="${x.id}">${escHtml(x.name)}</option>`).join('');
     if(oldPac&&(s.people||[]).some(x=>x.id===oldPac))pac.value=oldPac;
+    ntSyncQuickInvite();
     if(oldSvc&&(s.services||[]).some(x=>x.id===oldSvc))svc.value=oldSvc;
     if(oldRes&&(s.resources||[]).some(x=>x.id===oldRes))res.value=oldRes;
     $('nt-fecha').min=today();
