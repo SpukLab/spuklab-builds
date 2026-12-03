@@ -656,7 +656,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 .patient-header-actions{display:flex;align-items:center;gap:9px;flex:none}
 @media(max-width:420px){#screen-patient-cloud nav .pill{display:none}.patient-header-actions{gap:5px}.cithela-patient-locale button{min-width:31px}}
 </style>
-<script src="./ui-locale.js?v=20261203-quick-invite"></script>
+<script src="./ui-locale.js?v=20261203-phone-country"></script>
 </head>
 <body>
 
@@ -927,8 +927,15 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
         <label class="lbl" for="new-person-name">Nombre completo</label>
         <input class="inp" id="new-person-name" autocomplete="name" placeholder="Nombre y apellido">
         <label class="lbl" for="new-person-phone">WhatsApp (opcional)</label>
-        <input class="inp" id="new-person-phone" type="tel" inputmode="tel" autocomplete="tel" aria-describedby="new-person-phone-hint" placeholder="221 1234567">
-        <p id="new-person-phone-hint" class="contact-note" style="margin:7px 0 12px;">En Argentina: área + número, sin 0 ni 15. Ejemplos: <strong>221 1234567</strong> o <strong>+5492211234567</strong>.</p>
+        <div style="display:grid;grid-template-columns:minmax(105px,36%) minmax(0,1fr);gap:8px;">
+          <select class="inp" id="new-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value,'new-person-phone')">
+            <option value="AR">AR +54 9</option>
+            <option value="US">US +1</option>
+            <option value="INT">Otro +</option>
+          </select>
+          <input class="inp" id="new-person-phone" type="tel" inputmode="tel" autocomplete="tel" aria-describedby="new-person-phone-hint" placeholder="221 123 4567" style="min-width:0;">
+        </div>
+        <p id="new-person-phone-hint" class="contact-note" style="margin:5px 0 12px;">Área + número, sin 0 ni 15.</p>
         <button hidden style="display:none;margin-bottom:8px;" class="btn-main" id="person-create-invite" type="button" onclick="crearPersona(true)">Guardar e invitar por WhatsApp</button>
         <button class="btn-main" id="person-create-save" type="button" onclick="crearPersona()">Guardar persona</button>
       </div>
@@ -955,8 +962,15 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
           <label class="lbl" for="nt-person-name">Nombre y apellido</label>
           <input class="inp" id="nt-person-name" maxlength="160" autocomplete="name" placeholder="Nombre y apellido">
           <label class="lbl" for="nt-person-phone">WhatsApp</label>
-          <input class="inp" id="nt-person-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="221 123 4567">
-          <p class="contact-note">En Argentina: código de área + número, sin 0 ni 15 (por ejemplo, 221 1234567). También podés escribir +549… No hace falta enviar una invitación para guardar el turno.</p>
+          <div style="display:grid;grid-template-columns:minmax(105px,36%) minmax(0,1fr);gap:8px;">
+          <select class="inp" id="nt-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value,'nt-person-phone')">
+            <option value="AR">AR +54 9</option>
+            <option value="US">US +1</option>
+            <option value="INT">Otro +</option>
+          </select>
+          <input class="inp" id="nt-person-phone" type="tel" inputmode="tel" autocomplete="tel" aria-describedby="nt-person-phone-hint" placeholder="221 123 4567" style="min-width:0;">
+        </div>
+          <p id="nt-person-phone-hint" class="contact-note" style="margin:5px 0 12px;">Área + número, sin 0 ni 15.</p>
           <button hidden style="display:none;margin-bottom:8px;" class="btn-main" id="nt-person-create-invite" type="button" onclick="ntCreatePersonAndSelect(true)">Guardar e invitar por WhatsApp</button>
           <button class="btn-main" id="nt-person-create-submit" type="button" onclick="ntCreatePersonAndSelect()">Guardar persona y continuar</button>
           <p id="nt-person-create-status" class="contact-note" role="status" aria-live="polite"></p>
@@ -4737,7 +4751,7 @@ function renderProfessionalMode(){
   const phoneField=$('new-person-phone');
   if(phoneField){
     phoneField.required=active;
-    phoneField.placeholder='221 1234567';
+    syncPersonPhoneControls();
   }
   const note='Modo local: los turnos y pacientes de este dispositivo NO se sincronizan con CITHELA Cloud. Conectá la cuenta cloud antes de operar.';
   for(const id of ['mode-agenda','mode-pacientes','mode-nuevo']){
@@ -6210,13 +6224,13 @@ async function crearPersona(invite=false){
   if(personCreateBusy)return;
   const name=String($('new-person-name')?.value||'').trim();
   const input=String($('new-person-phone')?.value||'').trim();
-  const phone=input?ntPhoneForBooking(input):'';
+  const phone=input?ntPhoneForBooking(input,$('new-person-phone-country').value):'';
   const cloud=professionalCloudReady();
   if(!name||name.length>160){toast('Ingresá el nombre y apellido');return;}
   if(cloud&&!professionalCloudWritable()){toast('Tu usuario no puede registrar personas');return;}
   if(invite&&!professionalCloudWritable())return;
   if((cloud||input)&&!phone){
-    toast('Revisá el WhatsApp: código de área y número, sin 0 ni 15.');return;
+    toast(personPhoneError($('new-person-phone-country').value));return;
   }
   const people=cloud?CithelaCloud.state().people||[]:DB.p();
   const found=phone&&people.find(p=>normalizePhone(cloud?p.phone_e164:p.tel)===normalizePhone(phone));
@@ -6409,12 +6423,64 @@ function fillResourceSelect(id){
 
 let ntPersonCreateBusy=false;
 let ntRecentCreated=null;
-function ntPhoneForBooking(input){
-  const raw=String(input||'').trim(),digits=raw.replace(/\D/g,'');
-  if(/^\+[1-9][0-9]{7,14}$/.test(raw))return '+'+digits;
-  if(/^549[0-9]{10}$/.test(digits))return '+'+digits;
-  if(/^54[0-9]{10}$/.test(digits))return '+549'+digits.slice(2);
-  if(/^[1-9][0-9]{9}$/.test(digits))return '+549'+digits;
+// A country's local numbering rules are independent of the interface language.
+let personPhoneCountryScope='',personPhoneCountry='AR';
+function defaultPersonPhoneCountry(timezone){
+  const tz=String(timezone||'');
+  if(/^America\/(Argentina\/|Buenos_Aires$|Cordoba$|Catamarca$|Jujuy$|Mendoza$|Rosario$)/.test(tz))return 'AR';
+  if(/^(US\/|America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Adak|Boise|Detroit|Juneau|Metlakatla|Nome|Sitka|Yakutat|Indiana\/.*|Kentucky\/.*|North_Dakota\/.*)$|Pacific\/Honolulu$)/.test(tz))return 'US';
+  return tz?'INT':'AR';
+}
+function syncPersonPhoneControls(changedId=''){
+  const st=professionalCloudReady()?CithelaCloud.state():null;
+  const scope=st?String(st.userId||'')+':'+st.tenant.id:'local';
+  const changedScope=scope!==personPhoneCountryScope;
+  if(changedScope){
+    personPhoneCountryScope=scope;
+    personPhoneCountry=defaultPersonPhoneCountry(st?.tenant?.timezone);
+  }
+  const configs={
+    AR:['221 123 4567','Área + número, sin 0 ni 15.'],
+    US:['801 555 0123','Código de área + número (10 dígitos).'],
+    INT:['+44 7700 900123','Ingresá el número completo con + y código de país.']
+  };
+  for(const id of ['new-person-phone','nt-person-phone']){
+    const country=$(id+'-country'),field=$(id),hint=$(id+'-hint');
+    if(!country||!field||!hint)continue;
+    if(changedScope||id===changedId||!field.value.trim())country.value=personPhoneCountry;
+    const cfg=configs[country.value]||configs.INT;
+    field.placeholder=cfg[0];
+    hint.textContent=cfg[1];
+  }
+}
+function personPhoneCountryChanged(value,id){
+  if(!['AR','US','INT'].includes(value))return;
+  personPhoneCountry=value;
+  syncPersonPhoneControls(id);
+}
+function personPhoneError(country){
+  const messages={
+    AR:'Ingresá 10 dígitos con área, sin 0 ni 15, o un número completo con +.',
+    US:'Ingresá un número de EE. UU. de 10 dígitos con área, o un número completo con +.',
+    INT:'Ingresá un número internacional válido con + y código de país.'
+  };
+  return messages[country]||messages.INT;
+}
+function ntPhoneForBooking(input,country='AR'){
+  const raw=String(input||'').trim();
+  if(!raw||!/^[+0-9\s().-]+$/.test(raw))return '';
+  const compact=raw.replace(/[\s().-]/g,'');
+  if(compact.startsWith('+'))return /^\+[1-9][0-9]{7,14}$/.test(compact)?compact:'';
+  if(!/^\d+$/.test(compact))return '';
+  if(country==='US'){
+    const local=compact.length===11&&compact.startsWith('1')?compact.slice(1):compact;
+    return /^[2-9]\d{2}[2-9]\d{6}$/.test(local)?'+1'+local:'';
+  }
+  if(country==='AR'){
+    if(/^549[0-9]{10}$/.test(compact))return '+'+compact;
+    if(/^54[0-9]{10}$/.test(compact))return '+549'+compact.slice(2);
+    if(/^[1-9][0-9]{9}$/.test(compact))return '+549'+compact;
+  }
   return '';
 }
 function ntRenderPersonOptions(preferredId){
@@ -6465,14 +6531,14 @@ async function ntCreatePersonAndSelect(invite=false){
   if(ntPersonCreateBusy)return;
   const name=String($('nt-person-name').value||'').trim();
   const raw=String($('nt-person-phone').value||'').trim();
-  const phone=raw?ntPhoneForBooking(raw):'';
+  const phone=raw?ntPhoneForBooking(raw,$('nt-person-phone-country').value):'';
   const cloud=professionalCloudReady();
   const status=$('nt-person-create-status'),button=$('nt-person-create-submit'),inviteButton=$('nt-person-create-invite');
   if(!name||name.length>160){status.textContent='Ingresá nombre y apellido.';return;}
   if(cloud&&!professionalCloudWritable()){status.textContent='Tu usuario no puede crear personas.';return;}
   if(invite&&!professionalCloudWritable())return;
   if((cloud||raw)&&!phone){
-    status.textContent='Revisá el WhatsApp: 10 dígitos argentinos con área o número internacional con +.';
+    status.textContent=personPhoneError($('nt-person-phone-country').value);
     return;
   }
   const people=cloud?CithelaCloud.state().people||[]:DB.p();
