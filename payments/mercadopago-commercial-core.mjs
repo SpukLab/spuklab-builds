@@ -67,7 +67,9 @@ export async function prepareCommercialCheckout({intent,claim,create,read,recove
 export function verifyCommercialPayment({intent,subscription,invoice,payment,event,seller,buyer}){
  const check=verifyCommercialSubscription(intent,subscription);
  if(!check.ok||intent.stage!=='linked'||!intent.provider_subscription_id||!id(intent.payer_id)||check.payer_id!==id(intent.payer_id))return fail('subscription_mismatch');
- if(id(seller?.id)!==SELLER||seller.site_id!=='MLA'||!Array.isArray(seller.tags)||seller.tags.includes('test_user')||id(buyer?.id)!==id(intent.payer_id)||buyer.site_id!=='MLA'||!Array.isArray(buyer.tags)||buyer.tags.includes('test_user')||id(buyer.id)===SELLER)return fail('account_mismatch');
+ // Buyer profiles can omit tags. The signed event and payment must still be live.
+ const buyerIsTest=Array.isArray(buyer?.tags)&&buyer.tags.includes('test_user');
+ if(id(seller?.id)!==SELLER||seller.site_id!=='MLA'||!Array.isArray(seller.tags)||seller.tags.includes('test_user')||id(buyer?.id)!==id(intent.payer_id)||buyer.site_id!=='MLA'||buyerIsTest||id(buyer.id)===SELLER)return fail('account_mismatch');
  if(![subscription.payer_email,payment?.payer?.email,buyer?.email].some(v=>email(v)===email(intent.payer_email))||[subscription.payer_email,payment?.payer?.email,buyer?.email].some(v=>email(v)&&email(v)!==email(intent.payer_email)))return fail('payer_email_unverified');
  if(subscription.status!=='authorized')return fail('subscription_not_authorized');
  const paymentId=id(payment?.id),invoiceId=id(invoice?.id);
