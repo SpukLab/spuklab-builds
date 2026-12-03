@@ -72,3 +72,12 @@ test('empty subscription email is never sufficient for activation',()=>{
  f.buyer.email=f.intent.payer_email;assert.equal(verifyCommercialPayment(f).ok,true);
  f.subscription.payer_email='other@example.invalid';assert.equal(verifyCommercialPayment(f).ok,false);
 });
+
+
+test('buyer profile without tags still requires matching identity and a live payment',()=>{
+ const f=fixture();
+ delete f.buyer.tags;
+ assert.equal(verifyCommercialPayment(f).ok,true);
+ assert.equal(verifyCommercialPayment({...f,payment:{...f.payment,live_mode:false}}).ok,false);
+ assert.equal(verifyCommercialPayment({...f,buyer:{...f.buyer,id:SELLER}}).ok,false);
+});
