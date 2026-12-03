@@ -12,7 +12,7 @@ const extract=(start,end)=>{
 const login=extract('function renderPatientLoginSession(){','async function patientSwitchAccount(){');
 const primary=extract('async function patientPrimaryAccess(){','async function patientVerifyWhatsAppOtp(){');
 const professional=extract('async function cloudIssuePhoneInvite(personId){','function sharePatientPhoneInviteWhatsApp(personId){');
-const ficha=extract('let cloudFichaRequest=0;','async function crearPersona(){');
+const ficha=extract('let cloudFichaRequest=0;','async function crearPersona(invite=false){');
 function simulateLogin({phone='',email='',invited=false,signedIn=false,sessionEmail='',membership=null,unlinked=false}={}){
  const refs={
   'patient-session-state':{style:{},textContent:''},
@@ -48,7 +48,7 @@ test('email invitation still offers email link, prefilled with intended recipien
  assert.equal(r['l-patient-email'].value,'pilot@example.org');
 });
 test('professional can prepare a phone-first invite and retains alternative email invitation',()=>{
- assert.match(ficha,/Acceso de la persona · piloto/);
+ assert.match(ficha,/Acceso de la persona/);
  assert.match(ficha,/Preparar invitación por WhatsApp/);
  assert.match(ficha,/Preparar invitación por correo/);
  assert.match(ficha,/onclick="cloudIssuePhoneInvite/);

@@ -37,7 +37,7 @@ test('horarios inválidos nunca aparecen como próximos',()=>{
 });
 test('la ficha mantiene acciones y datos con nuevas secciones plegables',()=>{
   const body=html.slice(html.indexOf('async function cloudVerFicha(id)'),html.indexOf('\nlet personCreateBusy=false;',html.indexOf('async function cloudVerFicha(id)')));
-  for(const text of ['CithelaCloud.personHistory(id)','cloudSavePersonProfile','cloudIssuePhoneInvite','cloudIssueInvite','openPatientWhatsApp','ntStartForPerson','Información y notas','Próximos turnos','Historial de turnos','Acceso de la persona · piloto']){
+  for(const text of ['CithelaCloud.personHistory(id)','cloudSavePersonProfile','cloudIssuePhoneInvite','cloudIssueInvite','openPatientWhatsApp','ntStartForPerson','Información y notas','Próximos turnos','Historial de turnos','Acceso de la persona']){
     assert.ok(body.includes(text),text+' debe conservarse');
   }
   assert.match(body,/const grouped=cloudGroupPersonAppointments\(appointments\)/);

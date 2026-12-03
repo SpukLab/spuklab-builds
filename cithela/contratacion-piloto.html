@@ -28,20 +28,40 @@ const client=window.supabase?.createClient(
 if(client)window.CithelaAuthCaptcha?.wrap(client);
 
 
-let state=null,busy=false;
+let state=null,busy=false,checkoutOpened=false;
 const money=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n/100);
 function sync(){ $('prepare').disabled=busy||!state?.checkout_enabled||!$('consent').checked; $('verify').disabled=busy; }
 async function status(action='status'){
  if(busy)return;busy=true;sync();$('pay').hidden=true;
  try{
   const {data:{user},error:authError}=await client.auth.getUser();
-  if(authError||!user){$('auth-access').hidden=false;$('identity').textContent='Ingresá con el profesional autorizado.';return;}
+  if(authError||!user){state=null;$('offer').hidden=true;$('verify').hidden=true;$('auth-access').hidden=false;$('identity').textContent='Ingresá con el profesional autorizado.';return;}
   $('auth-access').hidden=true;$('identity').textContent='Sesión verificada.';
-  const {data,error}=await client.functions.invoke('cithela-mp-real-status',{body:{action}});
+  const readStatus=action=>client.functions.invoke('cithela-mp-real-status',{body:{action}});
+  const {data,error}=await readStatus(action);
   if(error||!data?.ok){state=null;$('offer').hidden=true;$('verify').hidden=true;$('result').textContent='Esta cuenta no está autorizada para el piloto comercial.';return;}
-  state=data;$('offer').hidden=!data.checkout_enabled;$('price').textContent=money(data.amount_minor)+' por mes';
-  $('verify').hidden=data.stage!=='linked';
-  $('result').textContent=data.paid?'Pago conciliado. Suscripción activa hasta '+new Date(data.period_end).toLocaleDateString('es-AR')+'.':data.checkout_enabled?(data.stage==='linked'?'Checkout existente. Si ya pagaste, comprobá el pago antes de continuar.':'Cuenta autorizada. Todavía no hay pago confirmado.'):'Checkout bloqueado.';
+  state=data;
+  const canReconcile=state.stage==='linked'&&!state.paid&&state.checkout_enabled;
+  if(action==='status'&&canReconcile){
+   $('result').textContent='Comprobando si Mercado Pago ya confirmó el pago…';
+   const result=await readStatus('reconcile');
+   if(!result.error&&result.data?.ok)state=result.data;
+  }
+  $('offer').hidden=!state.checkout_enabled||state.paid;
+  $('price').textContent=money(state.amount_minor)+' por mes';
+  $('verify').hidden=state.paid||state.stage!=='linked'||!state.checkout_enabled;
+  if(state.paid){
+   const end=new Date(state.period_end).toLocaleDateString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'});
+   const period=state.commercial_status==='active'?'Suscripción activa hasta el ':'Período abonado hasta el ';
+   $('result').textContent='Pago conciliado. '+period+end+'.'+
+    (state.renewal_canceled===true?' Renovación cancelada en Mercado Pago.':'');
+  }else if(!state.checkout_enabled){
+   $('result').textContent='Checkout bloqueado.';
+  }else if(state.stage==='linked'){
+   $('result').textContent='Todavía no pudimos confirmar el pago. Si Mercado Pago ya te cobró, podés volver a comprobarlo.';
+  }else{
+   $('result').textContent='Cuenta autorizada. Todavía no hay pago confirmado.';
+  }
  }catch{$('result').textContent='No se pudo comprobar el estado. No realices otro pago.';}
  finally{busy=false;sync();}
 }
@@ -49,5 +69,14 @@ $('consent').addEventListener('change',sync);
 $('login').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;busy=true;try{const {error}=await client.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)throw Error('login');}catch{$('result').textContent='No se pudo iniciar sesión.';return;}finally{busy=false;$('password').value='';}await status();});
 $('prepare').addEventListener('click',async()=>{if(busy||!state?.checkout_enabled||!$('consent').checked)return;busy=true;sync();$('pay').hidden=true;try{const {data,error}=await client.functions.invoke('cithela-mp-real-checkout',{body:{tenantId:state.tenant_id,amountMinor:state.amount_minor,termsVersion:state.terms_version,consent:true}});if(error||!data?.ok)throw Error('checkout');if(data.checkout_url){const u=new URL(data.checkout_url);if(u.protocol!=='https:'||!['www.mercadopago.com.ar','mercadopago.com.ar','www.mercadopago.com','mercadopago.com'].includes(u.hostname)||u.username||u.password)throw Error('url');$('pay').href=u.href;$('pay').hidden=false;$('result').textContent='Checkout preparado. El pago todavía no fue verificado.';}else{$('result').textContent='Suscripción ya autorizada. Comprobá el pago existente.';}$('verify').hidden=false;}catch{$('result').textContent='No se pudo preparar o recuperar el checkout. No realices otro pago.';}finally{busy=false;sync();}});
 $('verify').addEventListener('click',()=>status('reconcile'));
+$('pay').addEventListener('click',()=>{checkoutOpened=true;});
+function checkOnReturn(){
+ if(!checkoutOpened||document.visibilityState!=='visible'||busy)return;
+ checkoutOpened=false;
+ void status();
+}
+document.addEventListener('visibilitychange',checkOnReturn);
+window.addEventListener('focus',checkOnReturn);
+window.addEventListener('pageshow',checkOnReturn);
 status();
 </script></body></html>

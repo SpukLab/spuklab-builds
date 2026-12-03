@@ -9,13 +9,14 @@ function section(begin,end){
   return html.slice(a,b);
 }
 function phoneParser(){
-  return new Function(section('function ntPhoneForBooking(input){','function ntRenderPersonOptions(')+
+  return new Function(section("function ntPhoneForBooking(input,country='AR'){",'function ntRenderPersonOptions(')+
     '\nreturn ntPhoneForBooking;')();
 }
 function fixture({name='Paciente Nuevo',number='221 1234567',people=[]}={}){
   const elements={
     'new-person-name':{value:name,focus(){}},
     'new-person-phone':{value:number},
+    'new-person-phone-country':{value:'AR'},
     'person-create-save':{disabled:false},
     'person-create-details':{open:true},
     'person-created-next':{hidden:true,innerHTML:''}
@@ -44,7 +45,7 @@ function fixture({name='Paciente Nuevo',number='221 1234567',people=[]}={}){
 }
 test('both patient entry paths accept 10-digit Argentine numbers',()=>{
   const form=section('id="p-medico-pacientes"','id="p-medico-nuevo"');
-  assert.match(form,/id="new-person-phone"[^>]*placeholder="221 1234567"/);
+  assert.match(form,/id="new-person-phone"[^>]*placeholder="221 123 4567"/);
   assert.match(form,/id="person-created-next"/);
   assert.match(form,/id="person-create-save"/);
   assert.equal(phoneParser()('221 1234567'),'+5492211234567');

@@ -21,7 +21,7 @@ test('new appointment can add a person without leaving the appointment',()=>{
 });
 
 test('new person uses existing server-authoritative directory, not direct DB inserts',()=>{
-  const create=section('async function ntCreatePersonAndSelect(){','function renderNtCreatedSummary(){');
+  const create=section('async function ntCreatePersonAndSelect(invite=false){','function renderNtCreatedSummary(){');
   assert.match(create,/CithelaCloud\.resolvePerson\(/);
   assert.match(create,/createIfMissing:true/);
   assert.match(create,/cloudRequestId\('person'\)/);
@@ -33,7 +33,7 @@ test('new person uses existing server-authoritative directory, not direct DB ins
 });
 
 test('Argentina phone helper accepts national digits and full international format',()=>{
-  const code=section('function ntPhoneForBooking(input){','function ntRenderPersonOptions(');
+  const code=section("function ntPhoneForBooking(input,country='AR'){",'function ntRenderPersonOptions(');
   const parse=new Function(code+'\nreturn ntPhoneForBooking;')();
   assert.equal(parse('221 123 4567'),'+5492211234567');
   assert.equal(parse('+54 9 221 1234567'),'+5492211234567');
@@ -47,10 +47,10 @@ test('search filters by name without incorrectly matching every phone',()=>{
   const select={value:'',innerHTML:''},search={value:'Mary'};
   const rows=[{id:'1',display_name:'Adri',phone_e164:'+5492211111111'},
     {id:'2',display_name:'Mary',phone_e164:'+5492212222222'}];
-  const render=new Function('$','professionalCloudReady','CithelaCloud','DB','normalizePhone','escHtml',
+  const render=new Function('$','professionalCloudReady','CithelaCloud','DB','normalizePhone','escHtml','ntSyncQuickInvite',
     code+'\nreturn ntRenderPersonOptions;')(
       id=>id==='nt-pac'?select:search,()=>true,{state:()=>({people:rows})},
-      {p:()=>[]},v=>String(v||'').replace(/\D/g,''),v=>String(v).replace(/&/g,'&amp;'));
+      {p:()=>[]},v=>String(v||'').replace(/\D/g,''),v=>String(v).replace(/&/g,'&amp;'),()=>{});
   render();
   assert.match(select.innerHTML,/Mary/);
   assert.doesNotMatch(select.innerHTML,/Adri/);
@@ -65,10 +65,10 @@ test('empty workspace opens new-person form without a separate navigation',()=>{
   const select={value:'',innerHTML:''},filter={value:''},hint={textContent:''},details={open:false};
   const elements={'nt-pac':select,'nt-person-filter':filter,'nt-person-hint':hint,
     'nt-person-create-details':details};
-  const render=new Function('$','professionalCloudReady','CithelaCloud','DB','normalizePhone','escHtml',
+  const render=new Function('$','professionalCloudReady','CithelaCloud','DB','normalizePhone','escHtml','ntSyncQuickInvite',
     code+'\nreturn ntRenderPersonOptions;')(
       id=>elements[id],()=>true,{state:()=>({people:[]})},{p:()=>[]},
-      v=>String(v||'').replace(/\D/g,''),v=>String(v));
+      v=>String(v||'').replace(/\D/g,''),v=>String(v),()=>{});
   render();
   assert.equal(details.open,true);
   assert.match(hint.textContent,/Primera persona/);
@@ -79,7 +79,7 @@ test('person list and cloud profile offer one-step booking shortcuts',()=>{
   const people=section('function renderPacs(){','async function cloudIssuePhoneInvite(');
   assert.match(people,/onclick="ntStartForPerson/);
   assert.match(people,/Ver ficha/);
-  const ficha=section('async function cloudVerFicha(id){','async function crearPersona(){');
+  const ficha=section('async function cloudVerFicha(id){','async function crearPersona(invite=false){');
   assert.match(ficha,/closeM\('m-ficha'\);ntStartForPerson/);
 });
 
