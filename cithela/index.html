@@ -928,7 +928,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
         <input class="inp" id="new-person-name" autocomplete="name" placeholder="Nombre y apellido">
         <label class="lbl" for="new-person-phone">WhatsApp (opcional)</label>
         <div style="display:grid;grid-template-columns:minmax(105px,36%) minmax(0,1fr);gap:8px;">
-          <select class="inp" id="new-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value)">
+          <select class="inp" id="new-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value,'new-person-phone')">
             <option value="AR">AR +54 9</option>
             <option value="US">US +1</option>
             <option value="INT">Otro +</option>
@@ -963,7 +963,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
           <input class="inp" id="nt-person-name" maxlength="160" autocomplete="name" placeholder="Nombre y apellido">
           <label class="lbl" for="nt-person-phone">WhatsApp</label>
           <div style="display:grid;grid-template-columns:minmax(105px,36%) minmax(0,1fr);gap:8px;">
-          <select class="inp" id="nt-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value)">
+          <select class="inp" id="nt-person-phone-country" aria-label="País del teléfono" style="min-width:0;padding-inline:8px;" onchange="personPhoneCountryChanged(this.value,'nt-person-phone')">
             <option value="AR">AR +54 9</option>
             <option value="US">US +1</option>
             <option value="INT">Otro +</option>
@@ -6431,31 +6431,32 @@ function defaultPersonPhoneCountry(timezone){
   if(/^(US\/|America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Adak|Boise|Detroit|Juneau|Metlakatla|Nome|Sitka|Yakutat|Indiana\/.*|Kentucky\/.*|North_Dakota\/.*)$|Pacific\/Honolulu$)/.test(tz))return 'US';
   return tz?'INT':'AR';
 }
-function syncPersonPhoneControls(){
+function syncPersonPhoneControls(changedId=''){
   const st=professionalCloudReady()?CithelaCloud.state():null;
   const scope=st?String(st.userId||'')+':'+st.tenant.id:'local';
-  if(scope!==personPhoneCountryScope){
+  const changedScope=scope!==personPhoneCountryScope;
+  if(changedScope){
     personPhoneCountryScope=scope;
     personPhoneCountry=defaultPersonPhoneCountry(st?.tenant?.timezone);
   }
-  const cfg={
+  const configs={
     AR:['221 123 4567','Área + número, sin 0 ni 15.'],
     US:['801 555 0123','Código de área + número (10 dígitos).'],
     INT:['+44 7700 900123','Ingresá el número completo con + y código de país.']
-  }[personPhoneCountry];
+  };
   for(const id of ['new-person-phone','nt-person-phone']){
     const country=$(id+'-country'),field=$(id),hint=$(id+'-hint');
-    if(country)country.value=personPhoneCountry;
-    if(field)field.placeholder=cfg[0];
-    if(hint)hint.textContent=cfg[1];
+    if(!country||!field||!hint)continue;
+    if(changedScope||id===changedId||!field.value.trim())country.value=personPhoneCountry;
+    const cfg=configs[country.value]||configs.INT;
+    field.placeholder=cfg[0];
+    hint.textContent=cfg[1];
   }
 }
-function personPhoneCountryChanged(value){
-  // Change only this form's selector: don't reinterpret a partly typed local number
-  // in the other form. The selected prefix is kept as the user's preference for new entries.
+function personPhoneCountryChanged(value,id){
   if(!['AR','US','INT'].includes(value))return;
   personPhoneCountry=value;
-  syncPersonPhoneControls();
+  syncPersonPhoneControls(id);
 }
 function personPhoneError(country){
   const messages={
