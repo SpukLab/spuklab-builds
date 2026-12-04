@@ -216,3 +216,33 @@ test('public booking return validates selection and ignores stale availability r
  assert.match(html,/if\(String\(e\?\.message\)==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\)\}/);
  assert.match(html,/loading=false;\$\('verify-otp'\)\.disabled=false;updateContact\(\)/);
 });
+
+
+test('Google sign-in is opt-in by live provider availability and preserves the verified booking path',async()=>{
+ const html=read('reservar.html');
+ const start=html.indexOf('async function loadGoogleAvailability(){');
+ const end=html.indexOf('async function signIn(){',start);
+ assert.ok(start>0&&end>start);
+ const els=Object.fromEntries(['google-entry','sign-in-google','send-email'].map(id=>[id,{hidden:true,disabled:false}]));
+ let enabled=false,networkError=false,oauthError=false,requests=[],notice='';
+ const auth={async signInWithOAuth(options){requests.push(options);return {error:oauthError?Error('denied'):null}}};
+ const flow=new Function('$','fetch','client','msg',`
+ let googleAvailable=false,loading=false,session=null,chosen='10:00',bookingStage=3;
+ const URL_SUPA='https://test.invalid',KEY_SUPA='publishable-test';
+ const bookingRedirectUrl=()=> 'https://booking.example.invalid/reservar.html?c=sample&time=10%3A00';
+ const t=x=>x;function updateContact(){}
+ `+html.slice(start,end)+`;return {loadGoogleAvailability,signInGoogle,setStage(x){bookingStage=x},setSession(x){session=x}};`)(
+ id=>els[id],async()=>{if(networkError)throw Error('offline');return {ok:true,json:async()=>({external:{google:enabled}})}},
+ {auth},x=>{notice=x});
+ await flow.loadGoogleAvailability();assert.equal(els['google-entry'].hidden,true);
+ await flow.signInGoogle();assert.equal(requests.length,0);
+ enabled=true;await flow.loadGoogleAvailability();assert.equal(els['google-entry'].hidden,false);
+ flow.setStage(2);await flow.signInGoogle();assert.equal(requests.length,0);
+ flow.setStage(3);flow.setSession({user:{}});await flow.signInGoogle();assert.equal(requests.length,0);
+ flow.setSession(null);oauthError=true;await flow.signInGoogle();
+ assert.equal(requests[0].provider,'google');assert.match(requests[0].options.redirectTo,/time=10%3A00/);
+ assert.equal(notice,'googleFailed');assert.equal(els['send-email'].disabled,false);
+ networkError=true;await flow.loadGoogleAvailability();assert.equal(els['google-entry'].hidden,true);
+ assert.match(html,/id="sign-in-google"/);assert.match(html,/email_confirmed_at/);
+ assert.match(html,/if\(loading\|\|healthLoading\|\|!chosen\|\|!session\|\|!data\)return/);
+});
