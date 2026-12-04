@@ -65,7 +65,9 @@ async function testBooking(browser,health,authenticated=true){
  const page=await browser.newPage({viewport:{width:390,height:844}});
  const errors=[];page.on('pageerror',x=>errors.push(x.message));
  await mock(page,health,authenticated);
- const url=pathToFileURL(path.join(__dirname,'..','reservar.html')).href+'?c=consultorio-prueba';
+ // A synthetic HTTPS origin exercises real redirect URL construction without network.
+ const url='https://booking.example.invalid/reservar.html?c=consultorio-prueba';
+ await page.route(url,route=>route.fulfill({path:path.join(__dirname,'..','reservar.html'),contentType:'text/html'}));
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.locator('#step-service').waitFor({state:'visible'});
  await page.waitForFunction(()=>window.__calls.some(x=>x.name==='cithela_health_public_rates'));
