@@ -182,3 +182,37 @@ test('read-only public booking share requires tenant membership and keeps settin
  assert.match(ui,/\$\('settings-section'\)\.hidden=!canManage/);
  assert.match(ui,/await client\.rpc\('cithela_professional_booking_share'/);
 });
+
+
+test('public booking stages expose catalog before identity and preserve navigation',()=>{
+ const html=read('reservar.html');
+ const start=html.indexOf('function showBookingStage(stage){');
+ const end=html.indexOf('function i18n(){',start);
+ assert.ok(start>0&&end>start);
+ const els=Object.fromEntries(['booking-progress','step-service','step-date','step-contact','success','continue-time','service','resource','date-summary','slots'].map(id=>[id,{hidden:true,value:'',children:[],scrollIntoView(){}}]));
+ const steps=Array.from({length:4},()=>({current:false,done:false,classList:{toggle(k,v){this.owner.done=v}},setAttribute(){this.current=true},removeAttribute(){this.current=false}}));
+ for(const step of steps)step.classList.owner=step;
+ els['booking-progress'].children=steps;els.service.value='svc';els.resource.value='staff';
+ els.slots.children=[{}];
+ const flow=new Function('$','data',`let bookingStage=1,loading=false,chosen='',updates=0;function loadSlots(){}function updateContact(){updates++} `+html.slice(start,end)+`;return {showBookingStage,goToBookingStage,choose(){chosen='13:30'},busy(){loading=true},updates:()=>updates};`)(
+  id=>els[id],{services:[{id:'svc',name:'Consulta'}],resources:[{id:'staff',name:'Profesional'}]});
+ flow.showBookingStage(1);
+ assert.equal(els['step-service'].hidden,false);assert.equal(els['step-contact'].hidden,true);
+ flow.goToBookingStage(2);
+ assert.equal(els['step-date'].hidden,false);assert.equal(els['date-summary'].textContent,'Consulta · Profesional');
+ flow.goToBookingStage(3);assert.equal(els['step-contact'].hidden,true);
+ flow.choose();flow.goToBookingStage(3);
+ assert.equal(els['step-contact'].hidden,false);assert.equal(steps[2].current,true);assert.equal(steps[1].done,true);
+ flow.goToBookingStage(2);assert.equal(els['continue-time'].disabled,false);
+ flow.goToBookingStage(3);flow.busy();flow.goToBookingStage(2);assert.equal(els['step-contact'].hidden,false);
+ flow.showBookingStage(4);assert.equal(els.success.hidden,false);assert.equal(els['step-contact'].hidden,true);
+ assert.match(html,/!session\|\|!\$\('full-name'\)/);
+ assert.match(html,/if\(loading\|\|healthLoading\|\|!chosen\|\|!session\|\|!data\)return/);
+});
+test('public booking return validates selection and ignores stale availability results',()=>{
+ const html=read('reservar.html');
+ assert.match(html,/const returning=!!restore\.time&&\$\('service'\)\.value===restore\.service&&\$\('resource'\)\.value===restore\.resource&&\$\('date'\)\.value===restore\.date/);
+ assert.match(html,/if\(serial!==slotSerial\|\|loadSlots\.key!==key\)return/);
+ assert.match(html,/if\(String\(e\?\.message\)==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\)\}/);
+ assert.match(html,/loading=false;\$\('verify-otp'\)\.disabled=false;updateContact\(\)/);
+});
