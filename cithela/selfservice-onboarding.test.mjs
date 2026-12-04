@@ -1,13 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 const source=readFileSync(new URL('./commercial/selfservice-onboarding.js',import.meta.url),'utf8');
 const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate)};
-async function panel({available=true,session=null,resumeCode=null,admitError=null,testMode=false,testAuthorized=false}={}){
+async function panel({available=true,session=null,resumeCode=null,admitError=null,testMode=false,testAuthorized=false,googleEnabled=false,googleError=false}={}){
  const nodes=new Map(),calls=[],n=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,disabled:false,textContent:'',checked:false,events:{},addEventListener(name,fn){this.events[name]=fn}});return nodes.get(id)};
- const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signUp:async input=>{calls.push(['signup',input]);return {data:{session:null},error:null}},verifyOtp:async input=>{calls.push(['verify-email',input]);return {data:{session:{user:{email:input.email,email_confirmed_at:'now'}}}}},signOut:async()=>({}),signInWithPassword:async()=>({data:{session}})},functions:{invoke:async(_name,{body})=>{
+ const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signUp:async input=>{calls.push(['signup',input]);return {data:{session:null},error:null}},verifyOtp:async input=>{calls.push(['verify-email',input]);return {data:{session:{user:{email:input.email,email_confirmed_at:'now'}}}}},signOut:async()=>({}),signInWithOAuth:async input=>{calls.push(['google',input]);return {error:googleError?Error('oauth_failed'):null}},signInWithPassword:async()=>({data:{session}})},functions:{invoke:async(_name,{body})=>{
   calls.push([body.action,body.payload]);if(body.action==='test_status')return testAuthorized?{data:{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}}:{data:{ok:false,code:'admissions_closed'}};if(body.action==='resume')return resumeCode?{data:{ok:true,code:resumeCode}}:{data:{ok:false,code:'no_pending_admission'}};
   if(admitError)return {error:{context:{json:async()=>({code:admitError})}}};return {data:{ok:true,code:'grant_ready'}};
  }}};
- const locations=[];const context={document:{getElementById:n},window:{supabase:{createClient:()=>client},CithelaAuthCaptcha:{wrap(){},config:async()=>({required:true,sitekey:'public-key'}),token:async()=>{calls.push(['captcha']);return 'fresh-admission-token'}},location:{search:testMode?'?prueba=1':'',assign:url=>locations.push(url)}},fetch:async()=>({ok:available,json:async()=>available?{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}:{ok:false,code:'capacity_reached'}}),AbortSignal,setTimeout,URLSearchParams};
+ const locations=[];const context={document:{getElementById:n},window:{supabase:{createClient:()=>client},CithelaAuthCaptcha:{wrap(){},config:async()=>({required:true,sitekey:'public-key'}),token:async()=>{calls.push(['captcha']);return 'fresh-admission-token'}},location:{search:testMode?'?prueba=1':'',assign:url=>locations.push(url)}},fetch:async url=>url.endsWith('/auth/v1/settings')?{ok:true,json:async()=>({external:{google:googleEnabled}})}:({ok:available,json:async()=>available?{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}:{ok:false,code:'capacity_reached'}}),AbortSignal,setTimeout,URLSearchParams};
  vm.runInNewContext(source,context);await flush();return {n,calls,locations};
 }
 test('no account creation when capacity is unavailable; existing login remains usable',async()=>{const p=await panel({available:false});assert.equal(p.n('create').disabled,true);assert.equal(p.n('login').disabled,false);await p.n('register').events.submit({preventDefault(){}});assert.equal(p.calls.length,0)});
@@ -22,3 +22,42 @@ test('verified tester receives availability while public registration stays clos
 test('switching an existing session restores the controlled test registration form',async()=>{const p=await panel({available:false,testMode:true,session:{user:{email:'existing@invalid.example',email_confirmed_at:'now'}}});assert.equal(p.n('create').disabled,true);await p.n('switch').events.click();assert.equal(p.n('register').hidden,false);assert.equal(p.n('create').disabled,false);assert.equal(p.n('activate').disabled,true);assert.match(p.n('availability').textContent,/Registro de prueba/);assert.ok(!p.calls.some(c=>c[0]==='signup'||c[0]==='admit'))});
 
 test('email code verification uses Auth and then checks server admission',async()=>{const p=await panel({available:false,testAuthorized:true});p.n('email').value='QA@invalid.example';p.n('email-code').value='123456';await p.n('verify-email-code').events.click();const c=p.calls.find(c=>c[0]==='verify-email');assert.equal(c[1].type,'email');assert.equal(c[1].email,'qa@invalid.example');assert.equal(p.n('email-code').value,'');assert.equal(p.n('activate').disabled,false)});
+
+test('Google enrollment remains unavailable when provider or admissions are closed',async()=>{
+ const disabled=await panel({googleEnabled:false});
+ assert.equal(disabled.n('google-entry').hidden,true);
+ await disabled.n('google-login').events.click();assert.equal(disabled.calls.length,0);
+ const closed=await panel({available:false,googleEnabled:true});
+ assert.equal(closed.n('google-entry').hidden,true);
+ await closed.n('google-login').events.click();assert.equal(closed.calls.length,0);
+});
+test('Google enrollment returns to the same onboarding screen and does not grant a trial',async()=>{
+ const p=await panel({googleEnabled:true});
+ assert.equal(p.n('google-entry').hidden,false);
+ await p.n('google-login').events.click();
+ assert.equal(p.calls[0][0],'google');
+ assert.equal(p.calls[0][1].provider,'google');
+ assert.match(p.calls[0][1].options.redirectTo,/alta-autoservicio\.html$/);
+ assert.equal(p.calls.length,1);assert.equal(p.locations.length,0);
+});
+test('controlled QA mode survives Google OAuth and still needs server authorization',async()=>{
+ const p=await panel({available:false,testMode:true,googleEnabled:true});
+ await p.n('google-login').events.click();
+ assert.match(p.calls.find(c=>c[0]==='google')[1].options.redirectTo,/alta-autoservicio\.html\?prueba=1$/);
+ const returned=await panel({available:false,testMode:true,googleEnabled:true,session:{user:{email:'qa@invalid.example',email_confirmed_at:'now'}}});
+ assert.equal(returned.n('activate').disabled,true);assert.equal(returned.n('google-entry').hidden,true);
+ await returned.n('activate').events.click();assert.ok(!returned.calls.some(c=>c[0]==='admit'));
+});
+test('verified Google session still needs terms consent and fresh admission CAPTCHA',async()=>{
+ const p=await panel({googleEnabled:true,session:{user:{email:'google@invalid.example',email_confirmed_at:'now',app_metadata:{provider:'google'}}}});
+ assert.equal(p.n('google-entry').hidden,true);
+ await p.n('activate').events.click();assert.ok(!p.calls.some(c=>c[0]==='admit'));
+ p.n('accept-terms').checked=true;await p.n('activate').events.click();
+ assert.equal(p.calls.find(c=>c[0]==='admit')[1].captchaToken,'fresh-admission-token');
+});
+test('OAuth error leaves email registration enabled',async()=>{
+ const p=await panel({googleEnabled:true,googleError:true});
+ await p.n('google-login').events.click();
+ assert.match(p.n('status').textContent,/continuá con tu correo/);
+ assert.equal(p.n('create').disabled,false);assert.equal(p.n('login').disabled,false);
+});
