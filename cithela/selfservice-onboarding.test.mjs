@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 const source=readFileSync(new URL('./commercial/selfservice-onboarding.js',import.meta.url),'utf8');
 const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate)};
 async function panel({available=true,session=null,resumeCode=null,admitError=null,testMode=false,testAuthorized=false,googleEnabled=false,googleError=false}={}){
- const nodes=new Map(),calls=[],n=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,disabled:false,textContent:'',checked:false,events:{},addEventListener(name,fn){this.events[name]=fn}});return nodes.get(id)};
+ const nodes=new Map(),calls=[],n=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,disabled:false,textContent:'',checked:false,events:{},attributes:{},setAttribute(name,value){this.attributes[name]=value},removeAttribute(name){delete this.attributes[name]},addEventListener(name,fn){this.events[name]=fn}});return nodes.get(id)};
  const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signUp:async input=>{calls.push(['signup',input]);return {data:{session:null},error:null}},verifyOtp:async input=>{calls.push(['verify-email',input]);return {data:{session:{user:{email:input.email,email_confirmed_at:'now'}}}}},signOut:async()=>({}),signInWithOAuth:async input=>{calls.push(['google',input]);return {error:googleError?Error('oauth_failed'):null}},signInWithPassword:async()=>({data:{session}})},functions:{invoke:async(_name,{body})=>{
   calls.push([body.action,body.payload]);if(body.action==='test_status')return testAuthorized?{data:{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}}:{data:{ok:false,code:'admissions_closed'}};if(body.action==='resume')return resumeCode?{data:{ok:true,code:resumeCode}}:{data:{ok:false,code:'no_pending_admission'}};
   if(admitError)return {error:{context:{json:async()=>({code:admitError})}}};return {data:{ok:true,code:'grant_ready'}};
@@ -60,4 +60,24 @@ test('OAuth error leaves email registration enabled',async()=>{
  await p.n('google-login').events.click();
  assert.match(p.n('status').textContent,/continuá con tu correo/);
  assert.equal(p.n('create').disabled,false);assert.equal(p.n('login').disabled,false);
+});
+
+test('verified Google registration shows only the next step; switch resets prior consent',async()=>{
+ const p=await panel({available:false,testMode:true,testAuthorized:true,googleEnabled:true,session:{user:{email:'qa@invalid.example',email_confirmed_at:'now'}}});
+ assert.equal(p.n('account-card').hidden,true);
+ assert.equal(p.n('connected').hidden,false);
+ assert.equal(p.n('progress-trial').attributes['aria-current'],'step');
+ assert.equal(p.n('trial-terms').hidden,false);
+ p.n('accept-terms').checked=true;
+ await p.n('switch').events.click();
+ assert.equal(p.n('account-card').hidden,false);
+ assert.equal(p.n('connected').hidden,true);
+ assert.equal(p.n('accept-terms').checked,false);
+ assert.equal(p.n('progress-account').attributes['aria-current'],'step');
+});
+test('already admitted account sees continuation instead of repeating trial consent',async()=>{
+ const p=await panel({session:{user:{email:'qa@invalid.example',email_confirmed_at:'now'}},resumeCode:'grant_ready'});
+ assert.equal(p.n('trial-terms').hidden,true);
+ assert.equal(p.n('continue').hidden,false);
+ assert.equal(p.n('connected-title').textContent,'Tu prueba está autorizada');
 });
