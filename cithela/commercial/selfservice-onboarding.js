@@ -7,7 +7,7 @@
  const client=window.supabase?.createClient(API,KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
  if(!client){$('availability').textContent='No se pudo cargar el acceso seguro. Volvé a cargar la página.';return}
  window.CithelaAuthCaptcha.wrap(client);
- let available=null,session=null,resumeCode=null,busy=false;
+ let available=null,session=null,resumeCode=null,busy=false,googleAvailable=false;
  const testMode=new URLSearchParams(window.location.search).get('prueba')==='1';
  let testRegistration=false;
  const descriptions={capacity_reached:'Por ahora se completó el cupo de pruebas. Podés ingresar si ya tenés cuenta.',admissions_closed:'Las altas automáticas están cerradas por el momento.',captcha_rejected:'La comprobación de seguridad venció o no pudo verificarse. Intentá nuevamente.',captcha_unavailable:'No se pudo verificar la seguridad. Intentá nuevamente.',email_unverified:'Confirmá tu correo antes de continuar.',trial_already_used:'Esta cuenta ya utilizó una prueba. Ingresá a tu agenda para consultar la continuidad.',existing_invitation:'Ya tenés una invitación. Abrí el enlace recibido para continuar.',terms_required:'Las condiciones se actualizaron. Volvé a comprobar la disponibilidad y revisalas.',admission_unavailable:'No se pudo autorizar la prueba. Intentá más adelante.',server_unavailable:'El servicio no respondió. Intentá nuevamente.'};
@@ -18,9 +18,18 @@
   $('identity').textContent=verified?'Correo verificado: '+session.user.email:'';
   $('create').disabled=busy||(!available&&!testRegistration);
   $('login').disabled=busy;
+  $('google-entry').hidden=!googleAvailable||!!session||(!available&&!testRegistration);
+  $('google-login').disabled=busy||!googleAvailable||!!session||(!available&&!testRegistration);
   $('activate').disabled=busy||!available||!!resumeCode;
   $('activate').hidden=!!resumeCode;$('continue').hidden=!resumeCode;
   $('switch').disabled=busy;$('continue').disabled=busy;
+ }
+ async function checkGoogle(){
+  try{
+   const response=await fetch(API+'/auth/v1/settings',{headers:{apikey:KEY},cache:'no-store',signal:AbortSignal.timeout(5000)});
+   googleAvailable=response.ok&&(await response.json())?.external?.google===true;
+  }catch{googleAvailable=false}
+  render();
  }
  async function invoke(action,payload={}){
   const {data,error}=await client.functions.invoke('cithela-selfservice',{body:{action,payload}});
@@ -56,6 +65,14 @@
   }
   await resume();render();
  }
+ $('google-login').addEventListener('click',async()=>{
+  if(busy||!googleAvailable||session||(!available&&!testRegistration))return;
+  busy=true;render();message('Conectando con Google…');
+  try{
+   const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':'')}});
+   if(error)throw error;
+  }catch{busy=false;render();message('No pudimos ingresar con Google. Reintentá o continuá con tu correo.')}
+ });
  $('register').addEventListener('submit',async event=>{
   event.preventDefault();if(busy||(!available&&!testRegistration))return;
   const email=$('email').value.trim().toLowerCase(),password=$('password').value;
@@ -105,8 +122,8 @@
   const {error}=await client.auth.signOut({scope:'local'});if(error)return message('No se pudo cerrar la sesión. Intentá nuevamente.');
   session=null;resumeCode=null;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
  });
- $('retry').addEventListener('click',()=>{if(!busy)check()});
+ $('retry').addEventListener('click',()=>{if(!busy){check();checkGoogle()}});
  client.auth.onAuthStateChange((_event,newSession)=>{session=newSession;render();setTimeout(resume,0)});
- client.auth.getSession().then(({data,error})=>{if(!error)session=data?.session||null;check()});
+ client.auth.getSession().then(({data,error})=>{if(!error)session=data?.session||null;check();checkGoogle()});
  render();
 })();
