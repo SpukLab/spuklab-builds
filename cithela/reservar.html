@@ -141,7 +141,7 @@ en:{googleSignIn:'Continue with Google',googleOr:'or verify your email',googleFa
 const urlLocale=qs.get('lang')==='en'||qs.get('lang')==='es'?qs.get('lang'):null;
 let lang=urlLocale||'es';
 let data=null,chosen='',session=null,loading=false,personId=null,bookingStage=1,slotSerial=0;
-let googleAvailable=false;
+let googleAvailable=false,prefilledIdentity=null;
 let healthRates=[],healthEnabled=false,healthLoading=false,healthSerial=0;
 const restore={service:qs.get('service')||'',resource:qs.get('resource')||'',date:qs.get('date')||'',time:qs.get('time')||'',rate:qs.get('rate')||''};
 function bookingRedirectUrl(){
@@ -327,11 +327,21 @@ async function signInGoogle(){
 }
 async function signIn(){if(loading)return;const email=$('email').value.trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){msg(t('email'),true);return}loading=true;$('send-email').disabled=true;try{const {error}=await client.auth.signInWithOtp({email,options:{emailRedirectTo:bookingRedirectUrl(),shouldCreateUser:true}});if(error)throw error;msg(t('emailSent'));$('otp-section').hidden=false;}catch(e){showError(e)}finally{loading=false;$('send-email').disabled=false;updateContact()}}
 async function verify(){if(loading)return;const email=$('email').value.trim().toLowerCase(),token=$('otp').value.trim();if(!email||!token)return;loading=true;$('verify-otp').disabled=true;try{const {error}=await client.auth.verifyOtp({email,token,type:'email'});if(error)throw error;await authRefresh();msg('')}catch(e){showError(e)}finally{loading=false;$('verify-otp').disabled=false;updateContact()}}
-async function authRefresh(){const {data:r,error}=await client.auth.getUser();session=(!error&&r?.user?.email_confirmed_at)?{user:r.user}:null;updateContact()}
+function prefillGoogleName(user){
+ if(!user?.id||prefilledIdentity===user.id)return;
+ prefilledIdentity=user.id;
+ if(user.app_metadata?.provider!=='google'&&!user.identities?.some(x=>x.provider==='google'))return;
+ const field=$('full-name');
+ if(field.value.trim())return;
+ const metadata=user.user_metadata||{};
+ const value=typeof metadata.full_name==='string'?metadata.full_name:typeof metadata.name==='string'?metadata.name:'';
+ field.value=value.replace(/\s+/g,' ').trim().slice(0,100);
+}
+async function authRefresh(){const {data:r,error}=await client.auth.getUser();session=(!error&&r?.user?.email_confirmed_at)?{user:r.user}:null;if(session)prefillGoogleName(session.user);updateContact()}
 async function switchEmail(){
   if(loading)return;loading=true;
   try{const {error}=await client.auth.signOut({scope:'local'});if(error)throw error;
-    session=null;$('email').value='';$('otp').value='';$('otp-section').hidden=true;
+    session=null;prefilledIdentity=null;$('full-name').value='';$('email').value='';$('otp').value='';$('otp-section').hidden=true;
     $('verified-panel').hidden=true;$('email-panel').hidden=false;msg('');
   }catch(e){showError(e)}finally{loading=false;updateContact()}
 }
