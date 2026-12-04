@@ -8,9 +8,10 @@ const service='22222222-2222-4222-8222-222222222222';
 const resource='33333333-3333-4333-8333-333333333333';
 const person='44444444-4444-4444-8444-444444444444';
 const rate='55555555-5555-4555-8555-555555555555';
-async function mock(page,health=true){
- await page.addInitScript(({tenant,service,resource,person,rate,health})=>{
+async function mock(page,health=true,authenticated=true){
+ await page.addInitScript(({tenant,service,resource,person,rate,health,authenticated})=>{
   window.__calls=[];
+  let verified=authenticated;
   window.supabase={createClient:(endpoint)=>{
    // Replica the SDK's real URL validation. A top-level `const URL`
    // in the page would shadow native URL and raise "Provided URL is malformed".
@@ -21,10 +22,11 @@ async function mock(page,health=true){
    }catch{throw Error('Invalid supabaseUrl: Provided URL is malformed.');}
    return ({
    auth:{
-    async getUser(){return {data:{user:{id:'fake-identity',email:'fake@example.invalid',
-      email_confirmed_at:'2026-11-01T00:00:00Z'}},error:null}},
+    async getUser(){return {data:{user:verified?{id:'fake-identity',email:'fake@example.invalid',
+      email_confirmed_at:'2026-11-01T00:00:00Z'}:null},error:null}},
     async signInWithOtp(){return {error:null}},
-    async signOut(){return {error:null}},
+    async verifyOtp(){verified=true;return {error:null}},
+    async signOut(){verified=false;return {error:null}},
     onAuthStateChange(){return {data:{subscription:{unsubscribe(){}}}}}
    },
    async rpc(name,args){
@@ -56,14 +58,16 @@ async function mock(page,health=true){
     return {data,error:null};
    }
   });}};
- },{tenant,service,resource,person,rate,health});
+ },{tenant,service,resource,person,rate,health,authenticated});
  await page.route(/^https?:\/\//,route=>route.abort());
 }
-async function testBooking(browser,health){
+async function testBooking(browser,health,authenticated=true){
  const page=await browser.newPage({viewport:{width:390,height:844}});
  const errors=[];page.on('pageerror',x=>errors.push(x.message));
- await mock(page,health);
- const url=pathToFileURL(path.join(__dirname,'..','reservar.html')).href+'?c=consultorio-prueba';
+ await mock(page,health,authenticated);
+ // A synthetic HTTPS origin exercises real redirect URL construction without network.
+ const url='https://booking.example.invalid/reservar.html?c=consultorio-prueba';
+ await page.route(url,route=>route.fulfill({path:path.join(__dirname,'..','reservar.html'),contentType:'text/html'}));
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.locator('#step-service').waitFor({state:'visible'});
  await page.waitForFunction(()=>window.__calls.some(x=>x.name==='cithela_health_public_rates'));
@@ -77,7 +81,18 @@ async function testBooking(browser,health){
  }else{
   assert.equal(await page.locator('#health-panel').isHidden(),true);
  }
+ assert.equal(await page.locator('#step-date').isHidden(),true);
+ assert.equal(await page.locator('#step-contact').isHidden(),true);
+ await page.locator('#continue-service').click();
+ await page.locator('#step-date').waitFor({state:'visible'});
+ assert.equal(await page.locator('#continue-time').isDisabled(),true);
  await page.locator('#slots button').first().click();
+ assert.equal(await page.locator('#step-contact').isHidden(),true);
+ await page.locator('#continue-time').click();
+ await page.locator('#step-contact').waitFor({state:'visible'});
+ await page.locator('#back-time').click();
+ assert.equal(await page.locator('#slots button').first().getAttribute('aria-pressed'),'true');
+ await page.locator('#continue-time').click();
  if(health){
   assert.ok((await page.locator('#selection-price').textContent()).includes('1.500'));
   assert.match(await page.locator('#selection-price').textContent(),/Importe orientativo/);
@@ -92,6 +107,15 @@ async function testBooking(browser,health){
   assert.equal(await page.locator('#selection-pricing').isHidden(),true);
  }
  await page.locator('#full-name').fill('Paciente de prueba');
+ if(!authenticated){
+  assert.equal(await page.locator('#book').isDisabled(),true);
+  assert.equal(await page.locator('#email-panel').isVisible(),true);
+  await page.locator('#email').fill('fake@example.invalid');
+  await page.locator('#send-email').click();
+  await page.locator('#otp').fill('12345678');
+  await page.locator('#verify-otp').click();
+  await page.locator('#verified-panel').waitFor({state:'visible'});
+ }
  await page.locator('#book').click();
  await page.locator('#success').waitFor({state:'visible'});
  const calls=await page.evaluate(()=>window.__calls);
@@ -213,6 +237,7 @@ async function testHungSession(browser){
  try{
   await testBooking(browser,false);
   await testBooking(browser,true);
+  await testBooking(browser,false,false);
   await testAdmin(browser);
   await testNoSession(browser);
   await testHungSession(browser);
