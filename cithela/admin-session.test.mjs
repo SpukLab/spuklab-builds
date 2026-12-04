@@ -40,3 +40,27 @@ test('professional and onboarding exits do not revoke administrative refresh ses
   assert.match(html,/\.auth\.signOut\(\{scope:'local'\}\)/);
  }
 });
+
+test('admin Google callback exchanges only explicit admin PKCE code and preserves session isolation',async()=>{
+ const calls=[];let options,session=null;
+ const window={location:{pathname:'/spuklab-builds/cithela/comercial-admin.html',href:'https://spuklab.github.io/spuklab-builds/cithela/comercial-admin.html?adminOAuth=1&code=admin-code'},history:{replaceState(...args){calls.push(['clean',args[2]])}},supabase:{createClient(_url,_key,config){options=config.auth;return {auth:{exchangeCodeForSession:async code=>{calls.push(['exchange',code]);session={user:{id:'admin'}};return {error:null}},getSession:async()=>({data:{session}})}}}}};
+ runInNewContext(script,{window,URL});
+ const client=window.CithelaAdminAuth.createClient('https://example.supabase.co','public');
+ assert.equal(options.storageKey,'cithela-platform-admin-auth-v1');assert.equal(options.detectSessionInUrl,false);assert.equal(options.flowType,'pkce');
+ assert.equal((await window.CithelaAdminAuth.requireSession(client,()=>{throw Error('Unexpected login form')})).user.id,'admin');
+ assert.deepEqual(calls,[['exchange','admin-code'],['clean','/spuklab-builds/cithela/comercial-admin.html']]);
+ window.location.href='https://spuklab.github.io/spuklab-builds/cithela/comercial-admin.html?code=professional-code';
+ await window.CithelaAdminAuth.requireSession(client,()=>{throw Error('Unexpected login form')});
+ assert.equal(calls.length,2);
+});
+test('admin OAuth leaves authorization to existing server checks',()=>{
+ assert.match(script,/provider:'google'/);
+ assert.match(script,/prompt:'select_account'/);
+ assert.match(script,/allowedPages.includes\(page\)/);
+ assert.match(script,/external\?\.google===true/);
+ for(const file of ['comercial-admin.html','invitar-profesionales.html']){
+  const html=readFileSync(new URL('./'+file,import.meta.url),'utf8');
+  assert.match(html,/await window.CithelaAdminAuth.requireSession/);
+  assert.match(html,/functions.invoke/);
+ }
+});
