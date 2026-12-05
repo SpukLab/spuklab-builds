@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {previewCommercialOffer} from './payments/commercial-offer-preview.mjs';
+const tenantId='11111111-1111-4111-8111-111111111111';
+const id='22222222-2222-4222-8222-222222222222';
+const snap=()=>({ok:true,actor:{id,emailVerified:true},tenant:{id:tenantId,status:'active'},membership:{tenant_id:tenantId,user_id:id,role:'owner'},entitlement:{tenant_id:tenantId,owner_user_id:id,status:'trialing',plan_code:'cithela-monthly',has_provider_subscription:false},prices:[{price_id:'p',plan_code:'cithela_monthly',is_selected:true,is_published:true,amount_minor:1500000,currency_id:'ARS',interval_unit:'month'}],intents:[]});
+const fixture=()=>({tenantId,jwt:'jwt',enabled:true,termsVersion:'v1',resolveUser:async()=>({id,email_confirmed_at:'now'}),loadSnapshot:async(token,tenant)=>{assert.equal(token,'jwt');assert.equal(tenant,tenantId);return snap()}});
+test('preview forwards only verified JWT and explicit tenant',async()=>{const r=await previewCommercialOffer(fixture());assert.equal(r.ok,true);assert.equal(r.amount_minor,1500000);assert.equal(r.checkout_enabled,false)});
+test('invalid identity never reads tenant snapshot',async()=>{const f=fixture();f.resolveUser=async()=>({id});f.loadSnapshot=async()=>{throw Error('must not read')};assert.equal((await previewCommercialOffer(f)).code,'verified_owner_required')});
+test('cross-tenant snapshot and cross-owner snapshot rejected',async()=>{for(const patch of [s=>s.tenant.id='other',s=>s.actor.id='other']){const f=fixture();f.loadSnapshot=async()=>{const s=snap();patch(s);return s};assert.equal((await previewCommercialOffer(f)).code,'forbidden')}});
+test('RPC error and unpublished offer fail closed',async()=>{const f=fixture();f.loadSnapshot=async()=>{throw Error('private detail')};assert.deepEqual(await previewCommercialOffer(f),{ok:false,code:'snapshot_unavailable',checkout_enabled:false});f.loadSnapshot=async()=>({...snap(),prices:[]});assert.equal((await previewCommercialOffer(f)).code,'offer_unavailable')});
+test('snapshot SQL checks verified owner, both payment ledgers and publication; no payment writes',()=>{const sql=readFileSync(new URL('./sql-review/commercial-offer-snapshot.sql',import.meta.url),'utf8');assert.match(sql,/auth\.uid\(\)/);assert.match(sql,/email_confirmed_at IS NOT NULL/);assert.match(sql,/m\.user_id=actor AND m\.role='owner'/);assert.match(sql,/cithela_mp_real_intents/);assert.match(sql,/cithela_mp_subscription_intents/);assert.match(sql,/p\.is_selected AND p\.is_published/);assert.match(sql,/FROM PUBLIC,anon,authenticated/);assert.doesNotMatch(sql,/\b(?:INSERT INTO|UPDATE\s+\w+\.|DELETE FROM)\b/i)});
