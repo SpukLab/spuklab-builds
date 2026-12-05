@@ -14,13 +14,18 @@
  function message(text){$('status').textContent=text}
  function render(){
   const verified=!!session?.user?.email_confirmed_at;
-  $('connected').hidden=!verified;$('register').hidden=verified;
+  $('account-card').hidden=verified;$('connected').hidden=!verified;$('register').hidden=verified;
+  $('trial-terms').hidden=!!resumeCode;
+  $('connected-title').textContent=resumeCode==='workspace_exists'?'Tu agenda está disponible':resumeCode==='grant_ready'?'Tu prueba está autorizada':'2. Comenzar prueba';
+  for(const [id,current] of [['progress-account',!verified],['progress-trial',verified]]){
+   const step=$(id);if(current)step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');
+  }
   $('identity').textContent=verified?'Correo verificado: '+session.user.email:'';
   $('create').disabled=busy||(!available&&!testRegistration);
   $('login').disabled=busy;
   $('google-entry').hidden=!googleAvailable||!!session||(!available&&!testRegistration);
   $('google-login').disabled=busy||!googleAvailable||!!session||(!available&&!testRegistration);
-  $('activate').disabled=busy||!available||!!resumeCode;
+  $('activate').disabled=busy||!available||!!resumeCode||!verified;
   $('activate').hidden=!!resumeCode;$('continue').hidden=!resumeCode;
   $('switch').disabled=busy;$('continue').disabled=busy;
  }
@@ -120,10 +125,16 @@
  $('continue').addEventListener('click',()=>{if(resumeCode)window.location.assign(BASE+(resumeCode==='grant_ready'?'?pilotTenant=1':''))});
  $('switch').addEventListener('click',async()=>{
   const {error}=await client.auth.signOut({scope:'local'});if(error)return message('No se pudo cerrar la sesión. Intentá nuevamente.');
-  session=null;resumeCode=null;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
+  session=null;resumeCode=null;$('accept-terms').checked=false;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
  });
  $('retry').addEventListener('click',()=>{if(!busy){check();checkGoogle()}});
- client.auth.onAuthStateChange((_event,newSession)=>{session=newSession;render();setTimeout(resume,0)});
+ client.auth.onAuthStateChange((_event,newSession)=>{
+  const before=session?.user?.id||session?.user?.email||null;
+  const after=newSession?.user?.id||newSession?.user?.email||null;
+  session=newSession;
+  if(before!==after){resumeCode=null;available=null;$('accept-terms').checked=false;}
+  render();setTimeout(()=>before!==after?check():resume(),0);
+ });
  client.auth.getSession().then(({data,error})=>{if(!error)session=data?.session||null;check();checkGoogle()});
  render();
 })();
