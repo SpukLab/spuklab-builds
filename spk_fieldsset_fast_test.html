@@ -48,6 +48,9 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 #topBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid rgba(255,255,255,.05);background:rgba(13,11,31,.7);height:50px;}
 .logoSpk{font-weight:800;font-size:17px;letter-spacing:0.08em;}.logoOrset{font-weight:200;font-size:17px;color:#43E5FF;margin-right:4px;letter-spacing:0.1em;}
 #transport{display:flex;gap:5px;}
+.captureGroup{display:flex;align-items:center;gap:4px;padding:3px;border:1px solid rgba(80,190,205,.22);border-radius:5px;flex-shrink:0;}
+#btnResampleMix.resampleOK{background:rgba(30,190,175,.25);border-color:#48d9ce;color:#a8fff4;}
+#resampleNotice{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);z-index:10000;pointer-events:none;background:#142d36;color:#bafff4;border:1px solid #48d9ce;border-radius:6px;padding:9px 16px;font-size:12px;display:none;}
 .histBtns{display:flex;align-items:center;gap:4px;}
 #histInfo{font-size:10px;color:rgba(255,255,255,.35);min-width:28px;text-align:center;font-family:'JetBrains Mono',monospace;}
 #statusBar{font-size:10px;color:rgba(255,255,255,.3);letter-spacing:0.04em;flex:1;min-width:60px;overflow:hidden;white-space:nowrap;}
@@ -538,10 +541,12 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <span class="logoSpk">SPK</span><span class="logoOrset">_FieldsSet</span>
   <div id="transport"><button id="btnPlay" disabled>PLAY</button><button id="btnStop" disabled style="letter-spacing:0.05em;">STOP</button></div>
   <button id="btnQueue">QUEUE (0)</button>
+  <div class="captureGroup" aria-label="Capture and resample">
   <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
   <button id="btnCaptureLast" disabled title="Guardar los últimos 30 segundos de audio">CAPTURE LAST</button>
   <button id="btnResampleMix" disabled title="Enviar los últimos 30 segundos del MIX a QUEUE">RESAMPLE</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
+  </div>
   <button id="btnPanic" title="Detener todo">PANIC</button><button id="btnFreezeTop" title="Congelar parámetros">FREEZE</button>
   <div class="topSec"><span class="lbl">BPM</span><input type="number" id="bpmInput" min="40" max="220" value="120" style="width:48px;"></div>
   <div class="histBtns">
@@ -553,6 +558,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <button id="btnHistToggle" title="Ver historial" style="flex-shrink:0;margin-left:4px;">HIST</button><button id="btnProject" title="Proyectos">PROJECT</button><button id="btnDebug" title="Panel de diagnóstico">DEBUG</button>
 </div>
 
+<div id="resampleNotice" role="status" aria-live="polite"></div>
 <div id="histPanel"></div>
 
 <div id="layout">
@@ -3401,6 +3407,7 @@ function initCaptureLast(){
     var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',resampleMixToQueue);}
   }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
 }
+var resampleNoticeTimer=null;
 function resampleMixToQueue(){
   var q=captureLastAudio;
   if(captureEngine.replaying||!q||!q.count){setStatus('RESAMPLE: sin audio disponible');return;}
@@ -3415,6 +3422,11 @@ function resampleMixToQueue(){
   if(audioQueue.items.length===1){audioQueue.pos=0;}
   buildQueueList();markSessionDirty({immediate:true});
   setStatus('RESAMPLE → QUEUE · '+b.duration.toFixed(1)+'s');
+  var btn=document.getElementById('btnResampleMix'),notice=document.getElementById('resampleNotice');
+  if(btn){btn.classList.add('resampleOK');btn.textContent='ADDED ✓';}
+  if(notice){notice.textContent='RESAMPLE → QUEUE ('+audioQueue.items.length+') · '+b.duration.toFixed(1)+'s';notice.style.display='block';}
+  clearTimeout(resampleNoticeTimer);
+  resampleNoticeTimer=setTimeout(function(){if(btn){btn.classList.remove('resampleOK');btn.textContent='RESAMPLE';}if(notice){notice.style.display='none';}},1800);
 }
 function saveCaptureLast(){
   var q=captureLastAudio;
