@@ -540,6 +540,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <button id="btnQueue">QUEUE (0)</button>
   <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
   <button id="btnCaptureLast" disabled title="Guardar los últimos 30 segundos de audio">CAPTURE LAST</button>
+  <button id="btnResampleMix" disabled title="Enviar los últimos 30 segundos del MIX a QUEUE">RESAMPLE</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
   <button id="btnPanic" title="Detener todo">PANIC</button><button id="btnFreezeTop" title="Congelar parámetros">FREEZE</button>
   <div class="topSec"><span class="lbl">BPM</span><input type="number" id="bpmInput" min="40" max="220" value="120" style="width:48px;"></div>
@@ -3397,7 +3398,23 @@ function initCaptureLast(){
     masterGain.connect(node);node.connect(sink);sink.connect(audioCtx.destination);
     ring.node=node;ring.sink=sink;captureLastAudio=ring;
     btn.disabled=false;btn.addEventListener('click',saveCaptureLast);
+    var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',resampleMixToQueue);}
   }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
+}
+function resampleMixToQueue(){
+  var q=captureLastAudio;
+  if(captureEngine.replaying||!q||!q.count){setStatus('RESAMPLE: sin audio disponible');return;}
+  var n=q.l.length,start=(q.pos-q.count+n)%n;
+  var b=audioCtx.createBuffer(2,q.count,q.sr),l=b.getChannelData(0),r=b.getChannelData(1);
+  var peak=0;
+  for(var i=0;i<q.count;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));}
+  if(peak<0.00001){setStatus('RESAMPLE: captura silenciosa');return;}
+  var name='MIX '+new Date().toISOString().slice(11,19);
+  var id=poolAdd(b,{name:name,source:'capture',meta:{createdFrom:'resample-mix',timestamp:new Date().toISOString()}});
+  audioQueue.items.push({audioId:id,buffer:b,name:name,duration:b.duration});
+  if(audioQueue.items.length===1){audioQueue.pos=0;}
+  buildQueueList();markSessionDirty({immediate:true});
+  setStatus('RESAMPLE → QUEUE · '+b.duration.toFixed(1)+'s');
 }
 function saveCaptureLast(){
   var q=captureLastAudio;
