@@ -560,7 +560,7 @@ html{--toolbar-height:88px;}
   <div class="toolbarRow">
   <div class="captureGroup" aria-label="Capture and resample">
   <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
-  <button id="btnCaptureLast" disabled title="Guardar los últimos 30 segundos de audio">CAPTURE LAST</button>
+  <button id="btnCaptureLast" disabled title="Enviar los últimos 30 segundos a QUEUE">CAPTURE LAST</button>
   <select id="resampleMode" aria-label="Resample mode"><option value="last">LAST 30s</option><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled title="Capturar MIX a QUEUE">RESAMPLE</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
   </div>
@@ -2363,7 +2363,10 @@ function buildQueueList(){
     pb.setAttribute('data-qidx',i);
     var del=document.createElement('button');del.className='qChipDel';del.textContent='x';
     del.setAttribute('data-qdelete',i);del.title='eliminar';
-    chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(pb);chip.appendChild(del);
+    var dest=document.createElement('select');dest.setAttribute('aria-label','Enviar '+item.name);dest.style.maxWidth='85px';
+    [['','SEND'],['e0','Voice A'],['e1','Voice B'],['e2','Texture'],['e3','Rhythm']].forEach(function(pair){var opt=document.createElement('option');opt.value=pair[0];opt.textContent=pair[1];dest.appendChild(opt);});
+    dest.addEventListener('change',function(){if(!dest.value){return;}var idx=audioQueue.items.indexOf(item);if(idx>=0){queueFire(idx,dest.value);}});
+    chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(pb);chip.appendChild(dest);chip.appendChild(del);
     list.appendChild(chip);
   });
 }
@@ -2534,6 +2537,20 @@ function startTakePCM(){
     c.merge.connect(c.node);c.node.connect(c.sink);c.sink.connect(audioCtx.destination);takePCM=c;
   }catch(ex){takePCM=c;c.failed=true;closeTakePCM();}
 }
+function takePCMToQueue(take){
+  var c=take.pcm;if(!c||!audioCtx){return;}
+  var choice=prompt('Enviar a QUEUE: 1 Voice A, 2 Voice B, 3 Texture, 4 Rhythm, 5 MIX','5');
+  if(choice===null){return;}
+  var count=0;
+  ['Voice A','Voice B','Texture','Rhythm','MIX'].forEach(function(name,i){
+    if(!choice.split(',').some(function(v){return v.trim()===String(i+1);})){return;}
+    var b=audioCtx.createBuffer(2,c.frames,c.sr),l=b.getChannelData(0),r=b.getChannelData(1),off=0;
+    c.chunks.forEach(function(x){l.set(x[i*2],off);r.set(x[i*2+1],off);off+=x[i*2].length;});
+    var label=take.label+' · '+name,id=poolAdd(b,{name:label,source:'capture',meta:{createdFrom:'take',takeId:take.id,stem:name}});
+    audioQueue.items.push({audioId:id,buffer:b,name:label,duration:b.duration});count++;
+  });
+  if(count){buildQueueList();markSessionDirty({immediate:true});setStatus(count+' stems → QUEUE');}
+}
 function exportTakePCM(take){
   var c=take.pcm;if(!c){return;}
   var choice=prompt('Elegir: 1 Voice A, 2 Voice B, 3 Texture, 4 Rhythm, 5 MIX','1,2,3,4,5');
@@ -2662,7 +2679,7 @@ function buildTakesList(){
     renderBtn.textContent=take.pcm?'FAST STEMS + MIX':'STEMS (DRY)';renderBtn.setAttribute('data-takeidx',i);
     var delBtn=document.createElement('button');delBtn.className='takeDel';
     delBtn.textContent='x';delBtn.setAttribute('data-takedelidx',i);
-    row.appendChild(nm);row.appendChild(meta);row.appendChild(renderBtn);if(fastDryEligible(take)){var fast=document.createElement('button');fast.className='takeRender';fast.textContent='FAST DRY (TEST)';fast.addEventListener('click',function(ev){ev.stopPropagation();fastDryExport(take);});row.appendChild(fast);}row.appendChild(delBtn);
+    row.appendChild(nm);row.appendChild(meta);if(take.pcm){var qb=document.createElement('button');qb.textContent='→ QUEUE';qb.addEventListener('click',function(){takePCMToQueue(take);});row.appendChild(qb);}row.appendChild(renderBtn);if(fastDryEligible(take)){var fast=document.createElement('button');fast.className='takeRender';fast.textContent='FAST DRY (TEST)';fast.addEventListener('click',function(ev){ev.stopPropagation();fastDryExport(take);});row.appendChild(fast);}row.appendChild(delBtn);
     list.appendChild(row);
   });
   list.onclick=function(ev){
@@ -3414,7 +3431,7 @@ function initCaptureLast(){
     };
     masterGain.connect(node);node.connect(sink);sink.connect(audioCtx.destination);
     ring.node=node;ring.sink=sink;captureLastAudio=ring;
-    btn.disabled=false;btn.addEventListener('click',saveCaptureLast);
+    btn.disabled=false;btn.addEventListener('click',function(){resampleMixToQueue();});
     var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',toggleResampleMode);}
   }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
 }
