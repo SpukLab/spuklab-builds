@@ -2488,6 +2488,52 @@ function emitEvent(type,payload){
   captureEngine.events.push(evt);
 }
 
+// Capture the actual performance in a single synchronized multichannel tap.
+var takePCM=null;
+function closeTakePCM(){
+  var c=takePCM;takePCM=null;if(!c){return null;}
+  c.node.onaudioprocess=null;
+  c.links.forEach(function(x){try{x.source.disconnect(x.split);x.split.disconnect();}catch(ex){}});
+  try{c.merge.disconnect();c.node.disconnect();c.sink.disconnect();}catch(ex){}
+  return c.failed||!c.frames?null:{chunks:c.chunks,frames:c.frames,sr:c.sr};
+}
+function startTakePCM(){
+  var c={chunks:[],frames:0,sr:audioCtx.sampleRate,links:[],failed:false};
+  try{
+    c.merge=audioCtx.createChannelMerger(10);
+    c.node=audioCtx.createScriptProcessor(4096,10,2);
+    c.sink=audioCtx.createGain();c.sink.gain.value=0;
+    entities.map(function(e){return e.gainNode;}).concat([limiter]).forEach(function(source,i){
+      var split=audioCtx.createChannelSplitter(2);c.links.push({source:source,split:split});
+      source.connect(split);split.connect(c.merge,0,i*2);split.connect(c.merge,1,i*2+1);
+    });
+    c.node.onaudioprocess=function(ev){
+      if(c.failed){return;}
+      var n=ev.inputBuffer.length;
+      if(c.frames+n>c.sr*60){c.failed=true;c.chunks=[];return;}
+      var block=[];for(var i=0;i<10;i++){block.push(new Float32Array(ev.inputBuffer.getChannelData(i)));}
+      c.chunks.push(block);c.frames+=n;
+    };
+    c.merge.connect(c.node);c.node.connect(c.sink);c.sink.connect(audioCtx.destination);takePCM=c;
+  }catch(ex){takePCM=c;c.failed=true;closeTakePCM();}
+}
+function exportTakePCM(take){
+  var c=take.pcm;if(!c){return;}
+  var choice=prompt('Elegir: 1 Voice A, 2 Voice B, 3 Texture, 4 Rhythm, 5 MIX','1,2,3,4,5');
+  if(choice===null){return;}
+  var start=performance.now(),files=[];
+  ['voiceA_dry','voiceB_dry','texture_dry','rhythm_dry','master'].forEach(function(name,i){
+    if(!choice.split(',').some(function(v){return v.trim()===String(i+1);})){return;}
+    var l=new Float32Array(c.frames),r=new Float32Array(c.frames),off=0;
+    c.chunks.forEach(function(b){l.set(b[i*2],off);r.set(b[i*2+1],off);off+=b[i*2].length;});
+    files.push({name:'spkfields_'+name+'.wav',data:encodeWAV(l,r,c.sr)});
+  });
+  if(!files.length){return;}
+  var url=URL.createObjectURL(buildZip(files)),a=document.createElement('a');
+  a.href=url;a.download='spkfields_take_'+take.id+'.zip';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},10000);
+  setStatus('FAST CAPTURE — '+files.length+' WAV · '+((performance.now()-start)/1000).toFixed(2)+'s');
+}
 function startCaptureTake(){
   if(!audioCtx){initAudio();}
   if(!audioCtx){return;}
@@ -2495,6 +2541,7 @@ function startCaptureTake(){
   captureEngine.startTime=audioCtx.currentTime;
   captureEngine.events=[];
   captureEngine.initialState=captureScene();
+  if(!captureEngine.replaying){startTakePCM();}
   var btn=document.getElementById('btnRecTake');
   if(btn){btn.classList.add('active');btn.textContent='STOP TAKE';}
   setStatus('REC TAKE — capturando eventos…');
@@ -2510,6 +2557,8 @@ function stopCaptureTake(){
     events:captureEngine.events.slice(),
     initialState:captureEngine.initialState
   };
+  var pcm=closeTakePCM();
+  if(pcm){Object.defineProperty(take,'pcm',{value:pcm,writable:true,enumerable:false});}
   captureEngine.takes.push(take);
   var btn=document.getElementById('btnRecTake');
   if(btn){btn.classList.remove('active');btn.textContent='REC TAKE';}
@@ -2593,19 +2642,19 @@ function buildTakesList(){
     var m=Math.floor(take.duration/60),s=Math.floor(take.duration%60);
     meta.textContent=(m>0?m+'m':'')+s+'s · '+take.events.length+'ev';
     var renderBtn=document.createElement('button');renderBtn.className='takeRender';
-    renderBtn.textContent='STEMS (DRY)';renderBtn.setAttribute('data-takeidx',i);
+    renderBtn.textContent=take.pcm?'FAST STEMS + MIX':'STEMS (DRY)';renderBtn.setAttribute('data-takeidx',i);
     var delBtn=document.createElement('button');delBtn.className='takeDel';
     delBtn.textContent='x';delBtn.setAttribute('data-takedelidx',i);
     row.appendChild(nm);row.appendChild(meta);row.appendChild(renderBtn);if(fastDryEligible(take)){var fast=document.createElement('button');fast.className='takeRender';fast.textContent='FAST DRY (TEST)';fast.addEventListener('click',function(ev){ev.stopPropagation();fastDryExport(take);});row.appendChild(fast);}row.appendChild(delBtn);
     list.appendChild(row);
   });
-  list.addEventListener('click',function(ev){
+  list.onclick=function(ev){
     var t=ev.target;
     var ri=parseInt(t.getAttribute('data-takeidx'),10);
-    if(!isNaN(ri)){renderTake(captureEngine.takes[ri]);return;}
+    if(!isNaN(ri)){var take=captureEngine.takes[ri];if(take){if(take.pcm){exportTakePCM(take);}else{renderTake(take);}}return;}
     var di=parseInt(t.getAttribute('data-takedelidx'),10);
     if(!isNaN(di)){captureEngine.takes.splice(di,1);buildTakesList();updateTakesButton();}
-  });
+  };
 }
 
 function updateTakesButton(){
