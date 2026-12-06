@@ -3,17 +3,19 @@
 // checkout, create a subscription, or change an entitlement.
 const reject=code=>({ok:false,code,checkout_enabled:false});
 const eligible=new Set(['trialing','payment_pending','past_due']);
+// Existing entitlement and price ledgers deliberately use different codes.
+const pricePlan=code=>code==='cithela-monthly'||code==='cithela_monthly'?'cithela_monthly':null;
 export function commercialOffer({actor,tenant,membership,entitlement,prices,intents,termsVersion,enabled=false}={}){
  if(!actor?.id||actor.emailVerified!==true)return reject('verified_owner_required');
  if(!tenant?.id||tenant.status!=='active'||membership?.role!=='owner'||
     membership.user_id!==actor.id||membership.tenant_id!==tenant.id||
     entitlement?.tenant_id!==tenant.id||entitlement.owner_user_id!==actor.id)return reject('forbidden');
  if(!Array.isArray(intents)||intents.some(i=>i.tenant_id!==tenant.id||i.owner_user_id!==actor.id))return reject('intent_scope_invalid');
- if(entitlement.provider_subscription_id||intents.some(i=>i.stage!=='abandoned'))return reject('existing_subscription_review');
- if(!eligible.has(entitlement.status)||entitlement.plan_code!=='cithela_monthly')return reject('not_eligible');
+ if(entitlement.provider_subscription_id||entitlement.has_provider_subscription===true||intents.some(i=>i.stage!=='abandoned'))return reject('existing_subscription_review');
+ if(!eligible.has(entitlement.status)||!pricePlan(entitlement.plan_code))return reject('not_eligible');
  if(enabled!==true)return reject('commercial_launch_closed');
  if(!Array.isArray(prices))return reject('offer_unavailable');
- const selected=prices.filter(p=>p.plan_code===entitlement.plan_code&&p.is_selected===true);
+ const selected=prices.filter(p=>p.plan_code===pricePlan(entitlement.plan_code)&&p.is_selected===true);
  if(selected.length!==1)return reject('offer_unavailable');
  const p=selected[0];
  if(p.is_published!==true||!p.price_id||p.currency_id!=='ARS'||p.interval_unit!=='month'||
