@@ -2492,7 +2492,7 @@ function emitEvent(type,payload){
 var takePCM=null;
 function closeTakePCM(){
   var c=takePCM;takePCM=null;if(!c){return null;}
-  c.node.onaudioprocess=null;
+  if(c.node){c.node.onaudioprocess=null;}
   c.links.forEach(function(x){try{x.source.disconnect(x.split);x.split.disconnect();}catch(ex){}});
   try{c.merge.disconnect();c.node.disconnect();c.sink.disconnect();}catch(ex){}
   return c.failed||!c.frames?null:{chunks:c.chunks,frames:c.frames,sr:c.sr};
@@ -2510,8 +2510,8 @@ function startTakePCM(){
     c.node.onaudioprocess=function(ev){
       if(c.failed){return;}
       var n=ev.inputBuffer.length;
-      if(c.frames+n>c.sr*60){c.failed=true;c.chunks=[];return;}
-      var block=[];for(var i=0;i<10;i++){block.push(new Float32Array(ev.inputBuffer.getChannelData(i)));}
+      if(c.frames+n>c.sr*180){c.failed=true;c.chunks=[];setStatus('REC TAKE — límite FAST 3 min; disponible render convencional');return;}
+      var block=[];for(var i=0;i<10;i++){var src=ev.inputBuffer.getChannelData(i),dst=new Int16Array(n);for(var j=0;j<n;j++){dst[j]=Math.round(Math.max(-1,Math.min(1,src[j]))*32767);}block.push(dst);}
       c.chunks.push(block);c.frames+=n;
     };
     c.merge.connect(c.node);c.node.connect(c.sink);c.sink.connect(audioCtx.destination);takePCM=c;
@@ -2525,7 +2525,7 @@ function exportTakePCM(take){
   ['voiceA_dry','voiceB_dry','texture_dry','rhythm_dry','master'].forEach(function(name,i){
     if(!choice.split(',').some(function(v){return v.trim()===String(i+1);})){return;}
     var l=new Float32Array(c.frames),r=new Float32Array(c.frames),off=0;
-    c.chunks.forEach(function(b){l.set(b[i*2],off);r.set(b[i*2+1],off);off+=b[i*2].length;});
+    c.chunks.forEach(function(b){var bl=b[i*2],br=b[i*2+1];for(var j=0;j<bl.length;j++){l[off+j]=bl[j]/32767;r[off+j]=br[j]/32767;}off+=bl.length;});
     files.push({name:'spkfields_'+name+'.wav',data:encodeWAV(l,r,c.sr)});
   });
   if(!files.length){return;}
@@ -2544,7 +2544,7 @@ function startCaptureTake(){
   if(!captureEngine.replaying){startTakePCM();}
   var btn=document.getElementById('btnRecTake');
   if(btn){btn.classList.add('active');btn.textContent='STOP TAKE';}
-  setStatus('REC TAKE — capturando eventos…');
+  setStatus('REC TAKE — FAST hasta 3 min (PCM 16-bit)');
 }
 
 function stopCaptureTake(){
