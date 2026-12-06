@@ -323,11 +323,16 @@ html{--toolbar-height:88px;}
   letter-spacing:0.1em;pointer-events:none;display:none;}
 
 /* Queue drawer flotante */
-#queueDrawer{position:fixed;bottom:0;left:196px;right:0;
-  max-height:260px;background:rgba(4,6,10,.97);
+#queueDrawer{position:fixed;top:var(--toolbar-height);bottom:0;left:196px;right:0;
+  max-height:none;visibility:hidden;background:rgba(4,6,10,.97);
   border-top:1px solid rgba(255,255,255,.07);z-index:30;
   transform:translateY(100%);transition:transform .22s ease;}
-#queueDrawer.open{transform:translateY(0);}
+#queueDrawer.open{transform:translateY(0);visibility:visible;}
+#queueDrawerInner{height:100%;box-sizing:border-box;}
+#queueList.qHList{flex:1;min-height:0;max-height:none;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;}
+#queueList .qChip{min-height:48px;gap:10px;}
+#queueList .qChipName{flex:1;max-width:none;white-space:normal;}
+#queueList button,#queueList select{min-height:32px;width:auto;padding:4px 9px;}
 #queueDrawerInner{display:flex;flex-direction:column;gap:4px;padding:8px 10px 10px;}
 #queueDrawerList{display:flex;gap:5px;overflow-x:auto;padding-bottom:2px;min-height:30px;max-height:44px;}
 #queueDrawerControls{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
@@ -664,6 +669,7 @@ html{--toolbar-height:88px;}
   <!-- QUEUE DRAWER flotante -->
   <div id="queueDrawer">
     <div id="queueDrawerInner">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0"><strong>MATERIAL / QUEUE</strong><button onclick="document.getElementById('btnQueue').click()">PERFORMANCE</button></div>
       <div id="queueDrawerControls">
         <select id="queueTarget" style="font-size:10px;padding:2px 4px;">
           <option value="e0">Voice A</option><option value="e1">Voice B</option>
@@ -1342,6 +1348,7 @@ function tickMorph(){
   var t=(performance.now()-morph.startTime)/(morph.duration*1000);
   if(t>=1){t=1;morph.active=false;var _mp=document.getElementById('morphProgress');if(_mp){_mp.style.display='none';}var ci=0;while(ci<entities.length&&ci<morph.to.entities.length){var ce=entities[ci],cte=morph.to.entities[ci];ce.level=cte.level;ce.pan=cte.pan;ce.filterNorm=cte.filterNorm;if(ce._moff){ce._moff.level=0;ce._moff.pan=0;ce._moff.filter=0;}syncEntitySliders(ce);ci++;}pushHistory();}
   var bar=document.getElementById('morphBar');if(bar){bar.style.width=(t*100)+'%';}
+  if(morph.curve==='smooth'){t=t*t*(3-2*t);}
   var fr=morph.from,to=morph.to;
   state.complexity=Math.round(lerp(fr.complexity,to.complexity,t));state.focusAmount=Math.round(lerp(fr.focusAmount||0,to.focusAmount||0,t));
   var _pcx=document.getElementById('perfComplexity');var _pcv=document.getElementById('perfComplexityVal');if(_pcx){_pcx.value=state.complexity;}if(_pcv){_pcv.textContent=state.complexity;}var _pen=document.getElementById('perfEnergy');var _pev=document.getElementById('perfEnergyVal');if(_pen){_pen.value=state.focusAmount;}if(_pev){_pev.textContent=state.focusAmount;}var fa=document.getElementById('focusAmount');if(fa){fa.value=state.focusAmount;}
@@ -2328,6 +2335,7 @@ function cloneEntityTo(srce,targetId){var te=getEntity(targetId);if(!te){return;
 // --- AUDIO QUEUE ---
 var audioQueue={items:[],pos:0,playing:-1,auto:false,autoInterval:30,autoTimer:null};
 
+var _queuePreview=null;
 function buildQueueList(){
   updateQueueButton();
   var list=document.getElementById('queueList');if(!list){return;}list.innerHTML='';
@@ -2358,6 +2366,7 @@ function buildQueueList(){
     var nm=document.createElement('span');nm.className='qChipName';
     nm.textContent='['+String.fromCharCode(65+i)+'] '+item.name;
     nm.title=item.name+(item.duration?' — '+item.duration.toFixed(1)+'s':'');
+    nm.textContent+=' · '+(item.duration||0).toFixed(1)+'s';
     nm.setAttribute('data-chipidx',i);
     var pb=document.createElement('button');pb.className='qChipPlay';pb.textContent='>';
     pb.setAttribute('data-qidx',i);
@@ -2366,7 +2375,9 @@ function buildQueueList(){
     var dest=document.createElement('select');dest.setAttribute('aria-label','Enviar '+item.name);dest.style.maxWidth='85px';
     [['','SEND'],['e0','Voice A'],['e1','Voice B'],['e2','Texture'],['e3','Rhythm']].forEach(function(pair){var opt=document.createElement('option');opt.value=pair[0];opt.textContent=pair[1];dest.appendChild(opt);});
     dest.addEventListener('change',function(){if(!dest.value){return;}var idx=audioQueue.items.indexOf(item);if(idx>=0){queueFire(idx,dest.value);}});
-    chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(pb);chip.appendChild(dest);chip.appendChild(del);
+    var rename=document.createElement('button');rename.textContent='NAME';rename.onclick=function(){var n=prompt('Nombre del material',item.name);if(n&&n.trim()){item.name=n.trim();buildQueueList();markSessionDirty({immediate:true});}};
+    var preview=document.createElement('button');preview.textContent='PREVIEW';preview.onclick=function(){if(!audioCtx||!item.buffer){return;}if(_queuePreview){try{_queuePreview.stop();}catch(ex){} _queuePreview=null;return;}audioCtx.resume();var src=audioCtx.createBufferSource(),g=audioCtx.createGain();src.buffer=item.buffer;g.gain.value=.25;src.connect(g);g.connect(audioCtx.destination);_queuePreview=src;src.onended=function(){if(_queuePreview===src){_queuePreview=null;}src.disconnect();g.disconnect();};src.start();};
+    chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(preview);chip.appendChild(rename);chip.appendChild(pb);chip.appendChild(dest);chip.appendChild(del);
     list.appendChild(chip);
   });
 }
@@ -2641,7 +2652,7 @@ function applyEvent(evt){
     var fk=evt.from,tk=evt.to;
     if(scenes[fk]&&scenes[tk]){
       morph.from=scenes[fk];morph.to=scenes[tk];
-      morph.duration=evt.duration;morph.startTime=performance.now();
+      morph.duration=evt.duration;morph.curve=evt.curve||'linear';morph.startTime=performance.now();
       morph.active=true;
     }
   }else if(evt.type==='freeze'){
@@ -5599,7 +5610,7 @@ function doMorphFromPanel(){
   var _mp=document.getElementById('morphProgress');if(_mp){_mp.style.display='block';}
   var _mb=document.getElementById('morphBar');if(_mb){_mb.style.width='0%';}
   setStatus('MORPH '+fk+' → '+tk);
-  emitEvent('morph',{from:fk,to:tk,duration:morph.duration});
+  emitEvent('morph',{from:fk,to:tk,duration:morph.duration,curve:morph.curve||'linear'});
 }
 
 // ============================================================
@@ -5670,6 +5681,8 @@ function renderPerfMorph(){
   goBtn.addEventListener('click',function(){doMorphFromPanel();});
   wrap.appendChild(fromWrap);wrap.appendChild(arrow);wrap.appendChild(toWrap);
   box.appendChild(wrap);box.appendChild(goBtn);
+  var speed=document.createElement('select');speed.setAttribute('aria-label','Morph duration');[2,4,8,16,32,60].forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v+'s';speed.appendChild(o);});speed.value=String(morph.duration||4);speed.onchange=function(){if(!morph.active){morph.duration=Number(speed.value);}};box.appendChild(speed);
+  var curve=document.createElement('select');[['linear','LINEAR'],['smooth','ORGANIC']].forEach(function(v){var o=document.createElement('option');o.value=v[0];o.textContent=v[1];curve.appendChild(o);});curve.value=morph.curve||'linear';curve.onchange=function(){if(!morph.active){morph.curve=curve.value;}};box.appendChild(curve);
 }
 
 function renderPerfEntities(){
