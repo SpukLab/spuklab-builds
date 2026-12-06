@@ -544,7 +544,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <div class="captureGroup" aria-label="Capture and resample">
   <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
   <button id="btnCaptureLast" disabled title="Guardar los últimos 30 segundos de audio">CAPTURE LAST</button>
-  <button id="btnResampleMix" disabled title="Enviar los últimos 30 segundos del MIX a QUEUE">RESAMPLE</button>
+  <select id="resampleMode" aria-label="Resample mode"><option value="last">LAST 30s</option><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled title="Capturar MIX a QUEUE">RESAMPLE</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
   </div>
   <button id="btnPanic" title="Detener todo">PANIC</button><button id="btnFreezeTop" title="Congelar parámetros">FREEZE</button>
@@ -3396,18 +3396,53 @@ function initCaptureLast(){
     var node=audioCtx.createScriptProcessor(4096,2,2);
     var sink=audioCtx.createGain();sink.gain.value=0;
     node.onaudioprocess=function(ev){
-      if(captureEngine.replaying){ring.pos=0;ring.count=0;return;}
+      if(captureEngine.replaying){if(liveResample){finishLiveResample();}return;}
       var l=ev.inputBuffer.getChannelData(0),r=ev.inputBuffer.getChannelData(1);
       for(var i=0;i<l.length;i++){ring.l[ring.pos]=l[i];ring.r[ring.pos]=r[i];ring.pos=(ring.pos+1)%n;}
       ring.count=Math.min(n,ring.count+l.length);
+      collectLiveResample(l,r);
     };
     masterGain.connect(node);node.connect(sink);sink.connect(audioCtx.destination);
     ring.node=node;ring.sink=sink;captureLastAudio=ring;
     btn.disabled=false;btn.addEventListener('click',saveCaptureLast);
-    var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',resampleMixToQueue);}
+    var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',toggleResampleMode);}
   }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
 }
-var resampleNoticeTimer=null;
+var resampleNoticeTimer=null,liveResample=null;
+function toggleResampleMode(){
+  if(liveResample){finishLiveResample();return;}
+  var mode=document.getElementById('resampleMode').value;
+  if(mode==='last'){resampleMixToQueue();return;}
+  if(!audioCtx||captureEngine.replaying){return;}
+  clearTimeout(resampleNoticeTimer);
+  var sr=audioCtx.sampleRate,limit=mode==='live'?180:Number(mode);
+  liveResample={blocks:[],frames:0,max:Math.floor(sr*limit),sr:sr,timed:mode!=='live'};
+  document.getElementById('resampleMode').disabled=true;
+  updateLiveResampleClock();
+}
+function updateLiveResampleClock(){
+  var c=liveResample;if(!c){return;}
+  var sec=c.timed?Math.ceil((c.max-c.frames)/c.sr):Math.floor(c.frames/c.sr);
+  var btn=document.getElementById('btnResampleMix');
+  btn.textContent='STOP '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+  btn.style.color='#ff7777';
+}
+function collectLiveResample(l,r){
+  var c=liveResample;if(!c){return;}
+  var n=Math.min(l.length,c.max-c.frames);
+  if(n>0){c.blocks.push({l:new Float32Array(l.subarray(0,n)),r:new Float32Array(r.subarray(0,n))});c.frames+=n;}
+  updateLiveResampleClock();
+  if(c.frames>=c.max){finishLiveResample();}
+}
+function finishLiveResample(){
+  var c=liveResample;liveResample=null;
+  var btn=document.getElementById('btnResampleMix');btn.style.color='';btn.textContent='RESAMPLE';
+  document.getElementById('resampleMode').disabled=false;
+  if(!c||!c.frames){return;}
+  var b=audioCtx.createBuffer(2,c.frames,c.sr),l=b.getChannelData(0),r=b.getChannelData(1),off=0;
+  c.blocks.forEach(function(x){l.set(x.l,off);r.set(x.r,off);off+=x.l.length;});
+  enqueueResampleBuffer(b);
+}
 function resampleMixToQueue(){
   var q=captureLastAudio;
   if(captureEngine.replaying||!q||!q.count){setStatus('RESAMPLE: sin audio disponible');return;}
@@ -3415,6 +3450,10 @@ function resampleMixToQueue(){
   var b=audioCtx.createBuffer(2,q.count,q.sr),l=b.getChannelData(0),r=b.getChannelData(1);
   var peak=0;
   for(var i=0;i<q.count;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));}
+  enqueueResampleBuffer(b);
+}
+function enqueueResampleBuffer(b){
+  var peak=0;for(var ch=0;ch<2;ch++){var data=b.getChannelData(ch);for(var i=0;i<data.length;i++){peak=Math.max(peak,Math.abs(data[i]));}}
   if(peak<0.00001){setStatus('RESAMPLE: captura silenciosa');return;}
   var name='MIX '+new Date().toISOString().slice(11,19);
   var id=poolAdd(b,{name:name,source:'capture',meta:{createdFrom:'resample-mix',timestamp:new Date().toISOString()}});
