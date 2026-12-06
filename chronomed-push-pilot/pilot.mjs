@@ -142,3 +142,5 @@ async function main(){
   p.server.listen(Number(PORT));
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))await main();
+
+export {html,ui,sw,icon};
