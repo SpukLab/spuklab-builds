@@ -30,8 +30,9 @@ a{color:var(--teal)}.stack{display:grid;gap:8px}#status{min-height:42px;font-wei
 <main>
 <h1>Empezá tu agenda</h1>
 <p>Acceso exclusivo para profesionales invitados por SpukLab. Creá tu cuenta, confirmá tu correo y configurá tu establecimiento. No hay contratación ni cobros automáticos.</p>
-<section class="card"><h2>1. Tu cuenta profesional</h2>
+<section class="card" id="account-card"><h2>1. Tu cuenta profesional</h2>
 <p>Usá <strong>exactamente el correo al que recibiste la invitación</strong>. Si ya tenés cuenta con ese correo, ingresá directamente.</p>
+<button class="secondary" id="google-login" type="button" hidden>Continuar con Google</button>
 <form id="register" class="stack">
 <label for="email">Correo electrónico</label>
 <input id="email" type="email" autocomplete="email" inputmode="email" required maxlength="254" placeholder="tu@correo.com">
@@ -63,14 +64,32 @@ const PUBLISHABLE='sb_publishable__QKhInQSZjLyncQsQoRJzw_dQuwf5jc';
 const client=window.supabase?.createClient('https://mcqknmqhtmihegmifuka.supabase.co',PUBLISHABLE,
  {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 if(client)window.CithelaAuthCaptcha?.wrap(client);
-let active=false,busy=false;
+let busy=false,googleAvailable=false,currentSession=null;
 const message=t=>{$('status').textContent=t};
 function view(session){
+ currentSession=session;
  const verified=!!session?.user?.email_confirmed_at;
+ $('account-card').hidden=verified;
+ $('google-login').hidden=!googleAvailable||verified;
  $('connected').hidden=!verified;
  $('register').hidden=verified;
  $('identity').textContent=verified?'Correo verificado: '+session.user.email:'';
  if(session&&!verified)message('Confirmá tu correo para continuar.');
+}
+async function checkGoogle(){
+ try{
+  const res=await fetch('https://mcqknmqhtmihegmifuka.supabase.co/auth/v1/settings',{headers:{apikey:PUBLISHABLE},cache:'no-store',signal:AbortSignal.timeout(5000)});
+  googleAvailable=res.ok&&(await res.json())?.external?.google===true;
+ }catch{googleAvailable=false}
+ view(currentSession);
+}
+async function loginGoogle(){
+ if(!client||busy||!googleAvailable||currentSession?.user?.email_confirmed_at)return;
+ busy=true;$('google-login').disabled=true;message('Conectando con Google…');
+ try{
+  const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:THIS_URL,queryParams:{prompt:'select_account'}}});
+  if(error)throw error;
+ }catch{busy=false;$('google-login').disabled=false;message('No pudimos ingresar con Google. Reintentá o usá tu correo y contraseña.')}
 }
 async function current(){
  if(!client)return message('No se pudo cargar la autenticación de CITHELA.');
@@ -111,7 +130,7 @@ async function login(){
  finally{busy=false}
 }
 async function activate(){
- if(!client||busy)return;
+ if(!client||busy||!currentSession?.user?.email_confirmed_at)return;
  busy=true;$('activate').disabled=true;
  message('Comprobando invitación profesional...');
  try{
@@ -127,16 +146,17 @@ async function activate(){
  }catch(e){message(e.message||'Ocurrió un error.')}
  finally{busy=false;$('activate').disabled=false}
 }
+$('google-login').addEventListener('click',loginGoogle);
 $('register').addEventListener('submit',createAccount);
 $('login').addEventListener('click',login);
 $('activate').addEventListener('click',activate);
 $('switch').addEventListener('click',async()=>{
  if(!client)return;
- await client.auth.signOut({scope:'local'});$('password').value='';$('confirm').value='';
+ const {error}=await client.auth.signOut({scope:'local'});if(error)return message('No pudimos cerrar la sesión. Reintentá.');$('password').value='';$('confirm').value='';
  view(null);message('Sesión cerrada. Ingresá con el correo invitado.');
 });
 if(client){
  client.auth.onAuthStateChange((_event,session)=>{view(session)});
- current();
+ current();checkGoogle();
 }else message('No se pudo cargar Supabase. Abrí esta página en Safari o Chrome.');
 </script></body></html>

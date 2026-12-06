@@ -172,3 +172,48 @@ test('invitation backend gate is explained without suggesting password recovery'
  assert.match(page.element('gate-msg').textContent,/aún no está habilitado/);
  assert.doesNotMatch(page.element('gate-msg').textContent,/contraseña/);
 });
+
+async function invitedSignup({google=true,session=null,oauthError=false,redeemOK=true}={}){
+ const html=readFileSync(new URL('./alta-profesional.html',import.meta.url),'utf8');
+ const source=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+ const nodes=new Map(),calls=[],locations=[];
+ const n=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,disabled:false,value:'',textContent:'',events:{},addEventListener(name,fn){this.events[name]=fn}});return nodes.get(id)};
+ const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signInWithOAuth:async o=>{calls.push(['oauth',o]);return {error:oauthError?Error('failed'):null}},signOut:async()=>({})},functions:{invoke:async(name,options)=>{calls.push(['invoke',name,options.body]);return {data:{ok:redeemOK,code:redeemOK?'granted':'invite_invalid'}}}}};
+ vm.runInNewContext(source,{window:{supabase:{createClient:()=>client},location:{assign:x=>locations.push(x)}},document:{getElementById:n},fetch:async()=>({ok:true,json:async()=>({external:{google}})}),AbortSignal});
+ await new Promise(setImmediate);
+ return {n,calls,locations};
+}
+test('professional invitation Google sign-in returns to the invitation and never redeems automatically',async()=>{
+ const p=await invitedSignup();
+ assert.equal(p.n('google-login').hidden,false);
+ await p.n('google-login').events.click();
+ assert.equal(p.calls[0][0],'oauth');
+ assert.equal(p.calls[0][1].provider,'google');
+ assert.match(p.calls[0][1].options.redirectTo,/alta-profesional\.html$/);
+ assert.equal(p.calls.length,1);
+ assert.equal(p.locations.length,0);
+});
+test('professional invitation requires verified identity and server redemption',async()=>{
+ const unverified=await invitedSignup({session:{user:{email:'invited@example.test'}}});
+ await unverified.n('activate').events.click();
+ assert.equal(unverified.calls.length,0);
+ const verified=await invitedSignup({session:{user:{email:'invited@example.test',email_confirmed_at:'now'}}});
+ assert.equal(verified.n('account-card').hidden,true);
+ assert.equal(verified.n('connected').hidden,false);
+ await verified.n('activate').events.click();
+ assert.equal(verified.calls[0][1],'cithela-pilot-invitations');
+ assert.equal(verified.calls[0][2].action,'redeem');
+ assert.equal(Object.keys(verified.calls[0][2].payload).length,0);
+ assert.match(verified.locations[0],/pilotTenant=1$/);
+ const denied=await invitedSignup({session:{user:{email:'other@example.test',email_confirmed_at:'now'}},redeemOK:false});
+ await denied.n('activate').events.click();assert.equal(denied.locations.length,0);
+});
+test('professional invitation Google fallback preserves the email form',async()=>{
+ const disabled=await invitedSignup({google:false});
+ assert.equal(disabled.n('google-login').hidden,true);
+ await disabled.n('google-login').events.click();assert.equal(disabled.calls.length,0);
+ const failed=await invitedSignup({oauthError:true});
+ await failed.n('google-login').events.click();
+ assert.equal(failed.n('google-login').disabled,false);assert.equal(failed.n('register').hidden,false);
+ assert.match(failed.n('status').textContent,/correo y contraseña/);
+});
