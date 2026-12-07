@@ -147,7 +147,7 @@ test('professional agenda lets authorized owners choose default booking-page lan
   assert.match(html,/Idioma de la interfaz y reservas/);
   assert.match(html,/onchange="changeProfessionalBookingLanguage\(this\)"/);
   assert.match(html,/id="professional-booking-language-status"/);
-  assert.match(html,/publicBookingConfig,professionalBookingShare,(?:professionalPackages,)?savePersonTerm,signOut,bootstrap/);
+  assert.match(html,/publicBookingConfig,professionalBookingShare,(?:professionalPackages,)?bookingConfirmationPolicy,savePersonTerm,signOut,bootstrap/);
   assert.match(html,/id="professional-booking-language-settings" class="cithela-locale-quick" hidden/);
   assert.match(html,/const manageAllowed=active&&\['owner','admin'\]/);
   assert.match(html,/if\(manageAllowed&&s\.tenant\?\.id\)void loadProfessionalBookingLanguage/);
