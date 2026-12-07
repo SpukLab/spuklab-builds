@@ -1,0 +1,70 @@
+-- Run after fixture.sql and REVIEW-CANDIDATE.sql in a disposable database.
+\set ON_ERROR_STOP on
+begin;
+insert into public.cithela_tenants(id) values ('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002');
+insert into auth.users values ('00000000-0000-4000-8000-000000000011',now(),null),('00000000-0000-4000-8000-000000000012',now(),null),('00000000-0000-4000-8000-000000000013',now(),null),('00000000-0000-4000-8000-000000000014',now(),null);
+insert into public.cithela_tenant_memberships values ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000011','owner'),('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000012','operator'),('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000014','owner');
+insert into public.cithela_patient_links values ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000013');
+insert into public.cithela_services(id,tenant_id,name,duration_min,deposit_amount_minor) values ('00000000-0000-4000-8000-000000000031','00000000-0000-4000-8000-000000000001','Synthetic',30,0),('00000000-0000-4000-8000-000000000032','00000000-0000-4000-8000-000000000001','Deposit',30,500);
+insert into public.cithela_resources(id,tenant_id,name) values ('00000000-0000-4000-8000-000000000041','00000000-0000-4000-8000-000000000001','Synthetic');
+grant execute on function cithela_private.patient_booking_create(uuid,text,jsonb) to authenticated;
+-- Testing function with real role and request claims; no actual authentication service is contacted.
+do $$
+declare
+ t uuid:='00000000-0000-4000-8000-000000000001';t2 uuid:='00000000-0000-4000-8000-000000000002';
+ owner_id uuid:='00000000-0000-4000-8000-000000000011';op uuid:='00000000-0000-4000-8000-000000000012';patient uuid:='00000000-0000-4000-8000-000000000013';other_owner uuid:='00000000-0000-4000-8000-000000000014';
+ svc uuid:='00000000-0000-4000-8000-000000000031';deposit_svc uuid:='00000000-0000-4000-8000-000000000032';res uuid:='00000000-0000-4000-8000-000000000041';
+ p jsonb;v jsonb;first_result jsonb;d text:=to_char(current_date+2,'YYYY-MM-DD');
+begin
+ if has_function_privilege('anon','public.cithela_booking_confirmation_set(uuid,boolean)','EXECUTE') or has_table_privilege('authenticated','cithela_private.booking_confirmation_settings','UPDATE') then raise exception 'privilege leak';end if;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ v:=public.cithela_booking_confirmation_get(t);
+ if v is distinct from '{"ok":true,"auto_confirm":false}'::jsonb then raise exception 'default %',v;end if;
+ perform set_config('request.jwt.claim.sub',op::text,true);
+ v:=public.cithela_booking_confirmation_set(t,true);
+ if v->>'code' is distinct from 'forbidden' then raise exception 'operator can change settings %',v;end if;
+ perform set_config('request.jwt.claim.sub',other_owner::text,true);
+ v:=public.cithela_booking_confirmation_set(t,true);
+ if v->>'code' is distinct from 'forbidden' then raise exception 'cross-tenant write %',v;end if;
+ perform set_config('request.jwt.claim.sub',patient::text,true);
+ v:=public.cithela_booking_confirmation_get(t);
+ if v->>'code' is distinct from 'forbidden' then raise exception 'patient reads settings %',v;end if;
+ p:=jsonb_build_object('person_id','00000000-0000-4000-8000-000000000021','service_id',svc,'resource_id',res,'starts_at',d||'T09:00:00Z','status','confirmed');
+ first_result:=cithela_private.patient_booking_create(t,'manual-1',p);
+ if first_result->'appointment'->>'status' is distinct from 'pending' then raise exception 'manual policy bypass %',first_result;end if;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ v:=public.cithela_booking_confirmation_set(t,true);
+ if v is distinct from '{"ok":true,"auto_confirm":true}'::jsonb then raise exception 'owner opt-in %',v;end if;
+ if public.cithela_booking_confirmation_get(t2)->>'code' is distinct from 'forbidden' then raise exception 'cross-tenant read';end if;
+ perform set_config('request.jwt.claim.sub',patient::text,true);
+ v:=cithela_private.patient_booking_create(t,'manual-1',p);
+ if v->>'replayed' is distinct from 'true' or v->'appointment'->>'status' is distinct from 'pending' or v->'appointment'->>'id' is distinct from first_result->'appointment'->>'id' then raise exception 'idempotency %',v;end if;
+ p:=jsonb_set(p,'{starts_at}',to_jsonb(d||'T10:00:00Z'));
+ v:=cithela_private.patient_booking_create(t,'automatic-1',p);
+ if v->'appointment'->>'status' is distinct from 'confirmed' then raise exception 'automatic policy %',v;end if;
+ if not exists(select 1 from public.cithela_operational_events where payload->>'request_id'='automatic-1' and payload->>'auto_confirmed'='true') then raise exception 'missing audit event';end if;
+ v:=cithela_private.patient_booking_create(t,'automatic-conflict',p);
+ if v->>'code' is distinct from 'slot_unavailable' then raise exception 'collision accepted %',v;end if;
+ p:=jsonb_set(p,'{starts_at}',to_jsonb(d||'T11:00:00Z'));
+ p:=jsonb_set(p,'{service_id}',to_jsonb(deposit_svc));
+ v:=cithela_private.patient_booking_create(t,'deposit-1',p);
+ if v->'appointment'->>'status' is distinct from 'pending' then raise exception 'deposit confirmed %',v;end if;
+ update public.cithela_tenants set health_ready=true where id=t;
+ p:=jsonb_set(jsonb_set(p,'{service_id}',to_jsonb(svc)),'{starts_at}',to_jsonb(d||'T12:00:00Z'));
+ v:=cithela_private.patient_booking_create(t,'coverage-1',p);
+ if v->'appointment'->>'status' is distinct from 'pending' then raise exception 'coverage confirmed %',v;end if;
+ update public.cithela_tenants set can_book=false where id=t;
+ p:=jsonb_set(p,'{starts_at}',to_jsonb(d||'T13:00:00Z'));
+ v:=cithela_private.patient_booking_create(t,'expired-1',p);
+ if v->>'code' is distinct from 'subscription_required' then raise exception 'entitlement bypass %',v;end if;
+ update public.cithela_tenants set can_book=true,health_ready=false where id=t;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ v:=public.cithela_booking_confirmation_set(t,false);
+ if v->>'auto_confirm' is distinct from 'false' then raise exception 'disable failed %',v;end if;
+ perform set_config('request.jwt.claim.sub',patient::text,true);
+ v:=cithela_private.patient_booking_create(t,'manual-2',p);
+ if v->'appointment'->>'status' is distinct from 'pending' then raise exception 'manual restoration %',v;end if;
+ if (select count(*) from public.cithela_appointments)<>5 then raise exception 'unexpected appointment count';end if;
+ raise notice 'PASS manual, opt-in, authorization, duplicate prevention, coverage, deposit, entitlement and audit';
+end $$;
+rollback;
