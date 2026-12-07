@@ -58,8 +58,11 @@ export default {
     try{body=await boundedJSON(req);sub=checkSub(body.sub);}
     catch{return json({error:'Solicitud inválida'},400);}
     if(!sub)return json({error:'Suscripción inválida'},400);
-    const id=digest(JSON.stringify(sub)).toString('hex');
-    const data=await env.PILOT_QUEUE.getByName('isolated-synthetic-v1').command(path,id,sub,body.at,body.seconds);
+    const slot=body.slot;
+    if(slot!==undefined&&!['A','B','C'].includes(slot))return json({error:'Aviso ficticio inválido'},400);
+    const device=digest(JSON.stringify(sub)).toString('hex');
+    const id=slot===undefined?device:device+':'+slot;
+    const data=await env.PILOT_QUEUE.getByName('isolated-synthetic-v1').command(path,id,sub,body.at,body.seconds,slot);
     return json(data.body,data.status);
   }
 };
@@ -85,7 +88,7 @@ export class PilotQueue extends DurableObject{
       return result.value;
     });
   }
-  command(path,id,sub,at,seconds){
+  command(path,id,sub,at,seconds,slot){
     return this.change((jobs,now)=>{
       let j=jobs[id], changed=false;
       const bad=(status,error)=>({value:{status,body:{error}}});
@@ -102,7 +105,7 @@ export class PilotQueue extends DurableObject{
         }
         if(!Number.isSafeInteger(at)||at<now+30_000||at>now+600_000)return bad(400,'Elegí un horario de prueba entre 30 segundos y 10 minutos desde ahora.');
         if((!j&&Object.keys(jobs).length>=20)||(j&&now-j.changed<3000))return bad(429,'Esperá antes de programar de nuevo');
-        j=jobs[id]={state:'queued',at,changed:now,sub,id:crypto.randomUUID()};changed=true;
+        j=jobs[id]={state:'queued',at,changed:now,sub,id:crypto.randomUUID(),...(slot?{slot}:{})};changed=true;
       }
       return {changed,value:{status:200,body:j?{state:j.state,at:j.at,code:j.code}:{state:'empty'}}};
     });
@@ -125,7 +128,7 @@ export class PilotQueue extends DurableObject{
       let state='uncertain', code;
       try{
         const ttl=Math.max(1,60-Math.ceil((Date.now()-j.at)/1000));
-        const payload=await buildPushPayload({data:JSON.stringify({id:j.id}),options:{ttl,urgency:'high'}},{...sub,expirationTime:null},{
+        const payload=await buildPushPayload({data:JSON.stringify({id:j.id,...(j.slot?{slot:j.slot}:{})}),options:{ttl,urgency:'high'}},{...sub,expirationTime:null},{
           subject:this.env.VAPID_SUBJECT,publicKey:this.env.VAPID_PUBLIC_KEY,privateKey:this.env.VAPID_PRIVATE_KEY
         });
         const init={...payload,redirect:'manual',signal:AbortSignal.timeout(8000)};
