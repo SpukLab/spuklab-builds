@@ -3852,7 +3852,7 @@ async function patientSubmitBooking(hour){
   if(!confirm('¿Reservar '+service.name+' ('+service.duration_min+' min) con '+
     resource.name+' el '+patientReadableDate(s.date)+' de '+hour+' a '+
     minToHM(hmToMin(hour)+Number(service.duration_min))+
-    '? El turno quedará pendiente de confirmación.'+
+    '? El estado de confirmación depende de la modalidad del establecimiento.'+
     (Number(service.deposit_amount_minor)>0
       ?' Seña del servicio: '+depositARS(service.deposit_amount_minor)+
        '. El pago se coordina con el establecimiento; CITHELA no cobra.':'') ))return;
@@ -3862,13 +3862,13 @@ async function patientSubmitBooking(hour){
   patientMutationBusy=true;
   let reloadOnFailure=false;
   try{
-    await CithelaCloud.patientBookingCreate({
+    const result=await CithelaCloud.patientBookingCreate({
       tenantId:s.tenantId,requestId:s.requestId,
       payload:{person_id:s.personId,service_id:s.serviceId,
         resource_id:s.resourceId,starts_at:start,reason:s.reason.trim()}
     });
     ++patientBookingRequest;patientBookingState=null;
-    toast('Turno registrado. Revisá su estado actualizado en Mis turnos.',4800);
+    toast(result?.appointment?.status==='confirmed'?'Turno confirmado.':'Turno registrado. Revisá su estado actualizado en Mis turnos.',4800);
     await patientRefreshPortal();
   }catch(err){
     toast(patientActionErrorMessage(err?.message),4600);
