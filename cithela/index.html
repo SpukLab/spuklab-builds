@@ -837,6 +837,12 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       </div>
     </section>
   </div>
+  <section id="professional-booking-alert" hidden aria-label="Avisos de agenda" style="margin:0 12px 8px;padding:11px 14px;border:1px solid var(--teal-mid);border-radius:10px;background:var(--teal-light);color:var(--ink)">
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span id="booking-alert-text" role="status" aria-live="polite" style="flex:1;font-size:.85rem;font-weight:600"></span>
+    <button id="booking-alert-open" class="mb ghost" type="button" onclick="openProfessionalBookingAlerts()">Ver agenda</button>
+  </div>
+  </section>
   <div class="professional-tabbar">
   <div class="tabs" id="professional-tabs" aria-label="Secciones profesionales">
     <button class="tab on" id="medico-tab-agenda" onclick="tab('medico','agenda',this)"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 15h3M8 18h7"/></svg>Agenda</button>
@@ -1089,6 +1095,23 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
     <p class="settings-intro">Configurá horarios, ausencias, servicios y cobros. El idioma de las reservas y las opciones para compartir están arriba.</p>
 
     <h2 class="settings-group-title">Agenda y atención</h2>
+  <details class="cithela-config-group" id="cfg-section-booking-confirmation" hidden>
+    <summary>Reservas y avisos<span aria-hidden="true">⌄</span></summary>
+    <div class="form-card">
+      <label class="lbl" for="cloud-booking-confirmation-mode">Confirmación de turnos online</label>
+      <select class="inp" id="cloud-booking-confirmation-mode" disabled onchange="this.dataset.dirty='1'">
+        <option value="manual">Confirmar manualmente</option>
+        <option value="automatic">Confirmar automáticamente si está disponible</option>
+      </select>
+      <p class="contact-note">Los turnos con seña o gestión de cobertura quedan pendientes de revisión. Solo afecta nuevas reservas online.</p>
+      <button id="cloud-booking-confirmation-save" class="btn-main" type="button" disabled onclick="saveProfessionalBookingPolicy()">Guardar modalidad</button>
+      <p id="cloud-booking-confirmation-status" role="status" class="contact-note"></p>
+      <hr>
+      <label class="lbl" for="booking-alert-sound">Aviso sonoro en este dispositivo</label>
+      <button class="btn-main soft" type="button" id="booking-alert-sound" aria-pressed="false" onclick="toggleProfessionalBookingSound()">Activar sonido</button>
+      <p class="contact-note">La tira de avisos funciona con CITHELA abierto. El sonido es opcional y se puede silenciar. No equivale a una notificación con la pantalla bloqueada.</p>
+    </div>
+  </details>
 <details class="cithela-config-group" id="cfg-section-hours">
       <summary>Horarios de atención<span aria-hidden="true">⌄</span></summary>
       <div class="form-card" style="margin-bottom:14px;">
@@ -2283,6 +2306,17 @@ const CithelaCloud=(()=>{
     return {ok:true,email:clean};
   }
 
+  async function bookingConfirmationPolicy(tenantId,mode){
+    if(!state.session||state.tenant?.id!==tenantId||!state.membership)throw Error('Sesión no disponible');
+    if(mode!==undefined&&!['owner','admin'].includes(state.membership.role))throw Error('Sin autorización');
+    const c=await getClient();
+    const {data,error}=await c.rpc(mode===undefined?'cithela_booking_confirmation_get':'cithela_booking_confirmation_set',
+      {p_tenant_id:tenantId,...(mode===undefined?{}:{p_auto_confirm:mode==='automatic'})});
+    if(error||!data?.ok)throw Error(data?.code||'Configuración no disponible');
+    if(state.tenant?.id!==tenantId||!state.session)throw Error('La sesión cambió');
+    return data.auto_confirm===true?'automatic':'manual';
+  }
+
   async function savePersonTerm(term){
     if(!['cliente','paciente'].includes(term))throw Error('Preferencia no válida');
     const tenantId=state.tenant?.id,userId=state.session?.user?.id;
@@ -2817,7 +2851,7 @@ const CithelaCloud=(()=>{
     return snapshot();
   }
 
-  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,requestHealthModule,signInGoogle,state:snapshot});
+  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,bookingConfirmationPolicy,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,requestHealthModule,signInGoogle,state:snapshot});
 })();
 window.CithelaCloud=CithelaCloud;
 
@@ -4407,6 +4441,7 @@ async function patientSwitchToProfessional(){
   }
 }
 async function logout(){
+  bookingAlertScope='';bookingAlertKnown.clear();bookingAlertUnread.clear();bookingPolicy={scope:'',mode:null,busy:false,checked:0};
   const previous=me;
   ++patientPortalRequest;
   ++patientSlotRequest;
@@ -4773,9 +4808,95 @@ async function saveProfessionalPersonTerm(){
     renderProfessionalPersonTerm(professionalCloudReady(),s.tenant,s.membership?.role);
   }
 }
+// Booking attention is scoped to the active account and establishment.
+let bookingAlertScope='',bookingAlertKnown=new Set(),bookingAlertUnread=new Set(),bookingAudio=null;
+let bookingPolicy={scope:'',mode:null,busy:false,checked:0};
+function bookingAlertKey(s){return s?.userId&&s?.tenant?.id?s.userId+'|'+s.tenant.id:''}
+function bookingAlertSoundEnabled(scope){try{return localStorage.getItem('cithela-booking-sound:'+scope)==='1'}catch{return false}}
+function playProfessionalBookingTone(){
+  try{
+    if(!bookingAudio||bookingAudio.state!=='running')return;
+    const o=bookingAudio.createOscillator(),g=bookingAudio.createGain(),t=bookingAudio.currentTime;
+    o.type='sine';o.frequency.setValueAtTime(660,t);g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(.075,t+.025);g.gain.exponentialRampToValueAtTime(.0001,t+.24);
+    o.connect(g);g.connect(bookingAudio.destination);o.start(t);o.stop(t+.25);
+  }catch{}
+}
+async function toggleProfessionalBookingSound(){
+  const scope=professionalCloudReady()?bookingAlertKey(CithelaCloud.state()):'';
+  if(!scope)return;
+  try{
+    if(bookingAlertSoundEnabled(scope))localStorage.removeItem('cithela-booking-sound:'+scope);
+    else{
+      const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('Audio unavailable');
+      bookingAudio=bookingAudio||new Audio();await bookingAudio.resume();
+      if(!professionalCloudReady()||bookingAlertKey(CithelaCloud.state())!==scope)return;
+      localStorage.setItem('cithela-booking-sound:'+scope,'1');playProfessionalBookingTone();
+    }
+    renderProfessionalBookingAlerts();
+  }catch{toast('El sonido no está disponible en este dispositivo');}
+}
+function renderProfessionalBookingAlerts(){
+  const wrap=$('professional-booking-alert'),label=$('booking-alert-text'),sound=$('booking-alert-sound');
+  if(!wrap||!label)return;
+  const s=CithelaCloud.state(),scope=professionalCloudReady()?bookingAlertKey(s):'';
+  if(!scope){bookingAlertScope='';bookingAlertKnown.clear();bookingAlertUnread.clear();wrap.hidden=true;return}
+  if(sound){const on=bookingAlertSoundEnabled(scope);sound.setAttribute('aria-pressed',String(on));sound.textContent=on?'Silenciar sonido':'Activar sonido';}
+  if(s.error){wrap.hidden=true;return}
+  const rows=(s.appointments||[]).filter(a=>['pending','confirmed'].includes(a.status)&&Date.parse(a.starts_at)>Date.now());
+  const ids=new Set(rows.map(a=>String(a.id)));
+  if(scope!==bookingAlertScope){bookingAlertScope=scope;bookingAlertKnown=ids;bookingAlertUnread.clear();}
+  else{
+    let fresh=0;
+    for(const id of ids)if(!bookingAlertKnown.has(id)){bookingAlertUnread.add(id);bookingAlertKnown.add(id);fresh++;}
+    for(const id of bookingAlertUnread)if(!ids.has(id))bookingAlertUnread.delete(id);
+    if(fresh&&document.visibilityState!=='hidden'&&bookingAlertSoundEnabled(scope))playProfessionalBookingTone();
+  }
+  const pending=rows.filter(a=>a.status==='pending').length,newCount=bookingAlertUnread.size;
+  wrap.hidden=!pending&&!newCount;
+  label.textContent=[newCount?newCount+(newCount===1?' turno nuevo por ver':' turnos nuevos por ver'):'',pending?pending+' por confirmar':''].filter(Boolean).join(' · ');
+}
+function openProfessionalBookingAlerts(){
+  if(!professionalCloudReady())return;
+  bookingAlertUnread.clear();tab('medico','agenda',$('medico-tab-agenda'));
+  const filter=$('agenda-overview-filter');if(filter){filter.value='all';filter.dispatchEvent(new Event('change'));}
+  $('agenda-overview')?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+  renderProfessionalBookingAlerts();
+}
+function paintProfessionalBookingPolicy(){
+  const box=$('cfg-section-booking-confirmation'),field=$('cloud-booking-confirmation-mode'),save=$('cloud-booking-confirmation-save'),status=$('cloud-booking-confirmation-status');
+  if(!box||!field||!save||!status)return;
+  const s=CithelaCloud.state(),scope=professionalCloudReady()?bookingAlertKey(s):'';
+  box.hidden=!scope;if(!scope)return;
+  if(field.dataset.scope!==scope){field.dataset.scope=scope;delete field.dataset.dirty;}
+  const ready=bookingPolicy.scope===scope&&bookingPolicy.mode!==null;
+  if(ready&&!field.dataset.dirty)field.value=bookingPolicy.mode;
+  const writable=ready&&!bookingPolicy.busy&&['owner','admin'].includes(s.membership?.role);
+  field.disabled=!writable;save.disabled=!writable;
+  status.textContent=bookingPolicy.busy?'Consultando modalidad…':!ready?'Modalidad todavía no disponible.':writable?'Se aplica a todo el establecimiento.':'Solo el propietario o administrador puede cambiarla.';
+}
+async function loadProfessionalBookingPolicy(){
+  const s=CithelaCloud.state(),scope=professionalCloudReady()?bookingAlertKey(s):'';
+  if(!scope||!$('p-medico-config')?.classList.contains('on'))return;
+  if(bookingPolicy.scope===scope&&(bookingPolicy.busy||Date.now()-bookingPolicy.checked<30000))return;
+  const op={scope,mode:null,busy:true,checked:0};bookingPolicy=op;paintProfessionalBookingPolicy();
+  try{op.mode=await CithelaCloud.bookingConfirmationPolicy(s.tenant.id)}catch{}
+  finally{op.busy=false;op.checked=Date.now();if(bookingPolicy===op)paintProfessionalBookingPolicy();}
+}
+async function saveProfessionalBookingPolicy(){
+  const s=CithelaCloud.state(),scope=bookingAlertKey(s),field=$('cloud-booking-confirmation-mode');
+  if(!professionalCloudReady()||bookingPolicy.scope!==scope||bookingPolicy.busy||bookingPolicy.mode===null||!['owner','admin'].includes(s.membership?.role))return;
+  const op=bookingPolicy,mode=field.value;if(!['manual','automatic'].includes(mode))return;
+  op.busy=true;paintProfessionalBookingPolicy();
+  try{op.mode=await CithelaCloud.bookingConfirmationPolicy(s.tenant.id,mode);
+    if(bookingPolicy===op&&bookingAlertKey(CithelaCloud.state())===scope){delete field.dataset.dirty;toast('Modalidad guardada');}}
+  catch{if(bookingPolicy===op&&bookingAlertKey(CithelaCloud.state())===scope)toast('No se pudo guardar la modalidad');}
+  finally{op.busy=false;op.checked=Date.now();if(bookingPolicy===op)paintProfessionalBookingPolicy();}
+}
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
+  renderProfessionalBookingAlerts();paintProfessionalBookingPolicy();void loadProfessionalBookingPolicy();
   const personalButton=$('professional-open-personal'),accountSubtitle=$('professional-account-subtitle');
   if(personalButton){personalButton.hidden=!(active&&s.userId);personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My personal appointments':'Mis turnos personales';}
   if(accountSubtitle)accountSubtitle.hidden=!!(active&&s.userId);
