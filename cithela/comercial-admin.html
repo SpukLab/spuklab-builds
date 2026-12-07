@@ -113,6 +113,7 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
   <label for="package-tenant">Cuenta profesional</label><select id="package-tenant"></select>
   <label for="package-code">Paquete o módulo</label><select id="package-code"></select>
   <p id="package-detail" class="hint"></p>
+  <p id="package-effective-status" class="hint" role="status" aria-live="polite"></p>
   <div class="cards" style="margin:0">
    <div>
     <label for="package-state">Estado de autorización</label>
@@ -349,12 +350,25 @@ function renderModulePanel(){
  presentSelectedPackage();
  renderExpiryNotices();
 }
+function packageAuthorizationStatus(info,grant,account,now=Date.now()){
+ if(!info?.available)return 'En preparación: no habilitado para ofrecer.';
+ if(!grant||grant.state==='requested')return 'Solicitud pendiente de autorización.';
+ if(grant.state==='disabled')return 'Autorización deshabilitada.';
+ if(!['pilot','active'].includes(grant.state))return 'Estado de autorización no reconocido.';
+ if(grant.expires_at&&(!Number.isFinite(Date.parse(grant.expires_at))||Date.parse(grant.expires_at)<=now))return 'Autorización vencida.';
+ if(account?.can_book!==true)return 'Autorización vigente, pero la cuenta no tiene acceso efectivo a la agenda.';
+ if(info.code==='presupuestos')return 'Autorización vigente. Requiere habilitación técnica y prueba del módulo antes de ofrecerlo.';
+ if(info.code==='salud')return 'Autorización vigente. Verificá el enlace de reservas y las tarifas desde la cuenta profesional.';
+ return 'Autorización vigente. No acredita una prueba operativa del módulo.';
+}
 function presentSelectedPackage(){
  const t=$('package-tenant').value,code=$('package-code').value;
  const info=moduleSnapshot?.catalog?.find(x=>x.code===code);
  const grant=moduleSnapshot?.grants?.find(x=>x.tenant_id===t&&x.code===code);
- if(!info)return;
- $('package-detail').textContent=info.summary+' · '+(info.available?'Módulo validado para activación':'En preparación: solo se puede registrar una solicitud.');
+ if(!info){$('package-effective-status').textContent='';return;}
+ const account=moduleSnapshot?.accounts?.find(x=>x.tenant_id===t);
+ $('package-effective-status').textContent=packageAuthorizationStatus(info,grant,account);
+ $('package-detail').textContent=info.summary+' · '+(info.available?'Catálogo disponible para autorización individual':'En preparación: solo se puede registrar una solicitud.');
  $('package-state').value=grant?.state||'requested';
  $('package-expiry').value=grant?.expires_at?.slice(0,10)||'';
  $('package-currency').value=grant?.quoted_currency||'';
@@ -454,7 +468,9 @@ async function saveSelectedModule(){
    quoted_minor:val===null?null:Math.round(val*100),
    quoted_currency:currency||null,
    note:$('package-note').value.trim(),expected_version:previous?.version||0};
- if(!window.confirm('¿Guardar '+metadata.label+' para '+tenant.name+' como '+state+'? No se cobrarán importes ni se borrarán datos.'))return;
+ const warning=metadata.code==='presupuestos'&&['pilot','active'].includes(state)
+   ?' La autorización comercial no reemplaza la habilitación técnica ni la validación del módulo.':'';
+ if(!window.confirm('¿Guardar '+metadata.label+' para '+tenant.name+' como '+state+'? No se cobrarán importes ni se borrarán datos.'+warning))return;
  $('package-save').disabled=true;
  try{
   await call('modules_set',payload);

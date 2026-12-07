@@ -92,7 +92,7 @@ begin
      octet_length(p_payload::text)>32000 then
     return jsonb_build_object('ok',false,'code','invalid_payload');
   end if;
-  if p_command not in ('settings.get','catalog.list','catalog.upsert','catalog.archive',
+  if p_command is null or p_command not in ('settings.get','catalog.list','catalog.upsert','catalog.archive',
                       'quote.list','quote.save','quote.status') then
     return jsonb_build_object('ok',false,'code','unsupported_command');
   end if;
@@ -257,6 +257,8 @@ begin
     if jsonb_typeof(p_payload->'person_id') is distinct from 'string' or
        jsonb_typeof(p_payload->'items') is distinct from 'array' or
        jsonb_array_length(p_payload->'items') not between 1 and 50 or
+       jsonb_typeof(p_payload->'discount_minor') is distinct from 'number' or
+       jsonb_typeof(p_payload->'validity_days') is distinct from 'number' or
        (p_payload->>'discount_minor') !~ '^[0-9]{1,12}$' or
        (p_payload->>'validity_days') !~ '^[0-9]{1,2}$' then
       return jsonb_build_object('ok',false,'code','invalid_payload');
@@ -389,6 +391,14 @@ begin
       if not found then return jsonb_build_object('ok',false,'code','not_found'); end if;
       if v_existing.status<>'borrador' then
         return jsonb_build_object('ok',false,'code','quote_immutable');
+      end if;
+      -- If dental coverage is disabled, the browser cannot see or alter saved coverage.
+      -- Prevent accidental loss of that snapshot on an otherwise valid draft edit.
+      if v_existing.dental_coverage is not null and not exists (
+        select 1 from cithela_private.cithela_quote_enablements e
+        where e.tenant_id=p_tenant_id and e.enabled and e.dental_enabled
+      ) then
+        return jsonb_build_object('ok',false,'code','dental_not_enabled');
       end if;
       if v_existing.updated_at<>v_expected then
         return jsonb_build_object('ok',false,'code','stale_write'); end if;

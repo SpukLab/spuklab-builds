@@ -119,3 +119,19 @@ test("una tarifa nueva no presupone precio gratuito",()=>{
  assert.match(html,/\$\('amount'\)\.value='';\$\('valid-until'\)\.value='';/);
  assert.match(html,/Ingresá un importe válido sin separadores de miles/);
 });
+
+
+test("administración distingue autorización y disponibilidad operativa",()=>{
+ const html=read("comercial-admin.html");
+ const start=html.indexOf("function packageAuthorizationStatus("),end=html.indexOf("function presentSelectedPackage(){",start);
+ assert.ok(start>0&&end>start);
+ const status=new Function(html.slice(start,end)+";return packageAuthorizationStatus;")();
+ const now=Date.parse("2026-12-07T12:00:00Z"),account={can_book:true};
+ const q={code:"presupuestos",available:true},h={code:"salud",available:true};
+ assert.match(status({...q,available:false},null,account,now),/En preparación/);
+ assert.match(status(q,{state:"requested"},account,now),/pendiente/);
+ assert.match(status(h,{state:"pilot",expires_at:"2026-12-06T00:00:00Z"},account,now),/vencida/);
+ assert.match(status(h,{state:"active"},{can_book:false},now),/no tiene acceso efectivo/);
+ assert.match(status(q,{state:"active"},account,now),/Requiere habilitación técnica/);
+ assert.match(status(h,{state:"pilot"},account,now),/Verificá el enlace/);
+});
