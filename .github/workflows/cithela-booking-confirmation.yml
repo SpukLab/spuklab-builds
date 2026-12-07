@@ -1,0 +1,34 @@
+name: CITHELA booking confirmation SQL integration
+on:
+  pull_request:
+    paths:
+      - 'cithela/booking-confirmation/**'
+      - '.github/workflows/cithela-booking-confirmation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: cithela_test
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d cithela_test'
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute candidate against disposable fixtures
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in fixture.sql REVIEW-CANDIDATE.sql confirmation.integration.sql; do
+            docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d cithela_test < "cithela/booking-confirmation/$file"
+          done
