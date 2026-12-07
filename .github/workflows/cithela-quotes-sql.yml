@@ -1,0 +1,35 @@
+name: CITHELA quotes SQL integration
+on:
+  pull_request:
+    paths:
+      - 'cithela/supabase/cithela_quotes_v1.sql'
+      - 'cithela/presupuestos/sql-qa/**'
+      - '.github/workflows/cithela-quotes-sql.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: cithela_test
+        options: >-
+          --health-cmd=pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run quote SQL using disposable database
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in cithela/presupuestos/sql-qa/fixture.sql cithela/supabase/cithela_quotes_v1.sql cithela/presupuestos/sql-qa/integration.sql; do
+            docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d cithela_test < "$file"
+          done
