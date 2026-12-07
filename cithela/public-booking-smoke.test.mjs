@@ -454,3 +454,35 @@ test('Google sign-in is opt-in by live provider availability and preserves the v
  assert.match(html,/id="sign-in-google"/);assert.match(html,/email_confirmed_at/);
  assert.match(html,/if\(loading\|\|healthLoading\|\|!chosen\|\|!session\|\|!data\)return/);
 });
+
+
+test('server confirmation policy is manual by default and does not trust browser input',()=>{
+ const sql=read('booking-confirmation/REVIEW-CANDIDATE.sql');
+ assert.match(sql,/auto_confirm boolean not null default false/);
+ assert.match(sql,/m\.role in \('owner','admin'\) for share/);
+ assert.match(sql,/v_service\.deposit_amount_minor,0\)=0/);
+ assert.match(sql,/not coalesce\(cithela_private\.cithela_health_ready\(p_tenant_id\),false\)/);
+ assert.match(sql,/case when v_auto_confirm then 'confirmed' else 'pending' end/);
+ assert.match(sql,/v_existing\.response \|\| jsonb_build_object\('replayed',true\)/);
+ assert.ok(sql.indexOf('slot_unavailable')<sql.indexOf('v_auto_confirm:=coalesce'));
+});
+test('public success distinguishes confirmed from pending using the server response',()=>{
+ const html=read('reservar.html');
+ const start=html.indexOf('function renderBookingSuccess(){'),end=html.indexOf('function i18n(){',start);
+ const nodes={'success-heading':{},'success-text':{}};
+ const render=new Function('$','t','successStatus',html.slice(start,end)+';renderBookingSuccess();');
+ render(id=>nodes[id],x=>x,'confirmed');assert.equal(nodes['success-heading'].textContent,'confirmedHeading');assert.equal(nodes['success-text'].textContent,'confirmedBody');
+ render(id=>nodes[id],x=>x,'pending');assert.equal(nodes['success-heading'].textContent,'requestReceived');assert.equal(nodes['success-text'].textContent,'pending');
+ assert.match(html,/result\?\.appointment\?\.status==='confirmed'/);
+});
+test('professional booking policy and attention strip distinguish unread and pending and default to silent',()=>{
+ const html=read('index.html');
+ assert.match(html,/id="professional-booking-alert" hidden/);
+ assert.match(html,/aria-live="polite"/);
+ assert.match(html,/bookingAlertUnread\.add\(id\)/);
+ assert.match(html,/scope!==bookingAlertScope/);
+ assert.match(html,/a\.status==='pending'/);
+ assert.match(html,/localStorage\.getItem\('cithela-booking-sound:'\+scope\)==='1'/);
+ assert.match(html,/cithela_booking_confirmation_get/);
+ assert.match(html,/cithela_booking_confirmation_set/);
+});
