@@ -520,7 +520,8 @@ async function initialize(){
     $("workspace").hidden=false;
     $("bootstrap-message").hidden=true;
     newQuote();
-    showView("editor",{scroll:false});
+    const catalogRequested=targetParams.get("view")==="catalog";
+    showView(catalogRequested&&canView("catalog")?"catalog":"editor",{scroll:false});
     // Prefill from the patient's card; accept only a person in this tenant.
     const target=targetParams.get("person");
     if(target && state.people.some(p=>p.id===target)){
