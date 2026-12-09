@@ -471,8 +471,8 @@ textarea.inp{resize:vertical;min-height:72px;}
 
 .cithela-weekly-preset{margin:8px 0 14px;border:1px solid var(--border-color);border-radius:10px;padding:0 12px}.cithela-weekly-preset>summary{cursor:pointer;padding:12px 2px;list-style:none;font-weight:600;font-size:.82rem;color:var(--teal2)}.cithela-weekly-preset>summary::-webkit-details-marker{display:none}
 
-#professional-health-settings[hidden],#cfg-section-professional-preferences[hidden]{display:none!important;}
-#professional-health-settings:not([hidden]){display:block;}
+#cfg-service-commercial[hidden],#professional-catalog-settings[hidden],#professional-health-settings[hidden],#cfg-section-professional-preferences[hidden]{display:none!important;}
+#professional-catalog-settings:not([hidden]),#professional-health-settings:not([hidden]){display:block;}
 /* CITHELA WhatsApp supervisory inbox: one collapsible thread per inbound event. */
 .cloud-wa-item{margin:6px 0;border:1px solid var(--border-color);border-radius:12px;background:var(--white);overflow:hidden}
 .cloud-wa-item[open]{border-color:var(--teal-mid)}
@@ -1145,7 +1145,13 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 
     </details>
 <details class="cithela-config-group" id="cfg-section-services">
-      <summary>Servicios<span aria-hidden="true">⌄</span></summary>
+      <summary>Servicios y catálogo<span aria-hidden="true">⌄</span></summary>
+    <div class="form-card" id="cfg-service-commercial" hidden style="margin-bottom:14px;">
+      <div class="block-title">Precios y condiciones comerciales</div>
+      <p class="contact-note">Configurá precios reutilizables y, si corresponde, tarifas por obra social o prepaga.</p>
+      <a class="btn-main soft" id="professional-catalog-settings" href="./presupuestos/cloud.html" hidden style="text-align:center;text-decoration:none;margin-top:8px;">Catálogo de precios</a>
+      <a class="btn-main soft" id="professional-health-settings" href="./configurar-coberturas.html" hidden style="text-align:center;text-decoration:none;margin-top:12px;">Precios y coberturas de consultas</a>
+    </div>
     <div class="form-card" style="margin-bottom:14px;">
       <p style="font-size:.77rem;color:var(--ink3);line-height:1.55;margin-bottom:14px;">Definí cada tarea con su duración. La disponibilidad del profesional se calculará con ese tiempo. Podés crear un servicio combinado, como “Corte + coloración”. Los turnos ya reservados conservan su duración original.</p>
       <div id="cfg-service-cloud-editor" style="display:none;">
@@ -1185,7 +1191,6 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       <button class="btn-main" onclick="addService()">Agregar servicio</button>
       </div>
       <div id="cfg-service-list" style="margin-top:14px;"></div>
-      <a class="btn-main soft" id="professional-health-settings" href="./configurar-coberturas.html" hidden style="text-align:center;text-decoration:none;margin-top:12px;">Precios y coberturas de consultas</a>
     </div>
 
     </details>
@@ -4709,24 +4714,46 @@ async function requestProfessionalHealth(){
  }catch{if(CithelaCloud.state().tenant?.id===tenantId)toast('No se pudo registrar la solicitud');}
  finally{healthRequestBusy=false;const now=CithelaCloud.state();healthShortcutTenant=null;updateHealthShortcut(professionalCloudReady(),now.tenant,now.membership?.role);}
 }
+let serviceCatalogShortcutKey=null,serviceCatalogShortcutSerial=0;
+function refreshServiceCommercialVisibility(){
+ const panel=$('cfg-service-commercial');
+ if(panel)panel.hidden=Boolean($('professional-catalog-settings')?.hidden!==false&&$('professional-health-settings')?.hidden!==false);
+}
+function updateServiceCatalogShortcut(active,tenant,role){
+ const link=$('professional-catalog-settings');if(!link)return;
+ const uid=CithelaCloud.state().session?.user?.id;
+ const key=active&&tenant?.id&&uid&&['owner','admin'].includes(role)?uid+':'+tenant.id+':'+role:null;
+ if(!key){serviceCatalogShortcutSerial++;serviceCatalogShortcutKey=null;link.hidden=true;link.removeAttribute('href');refreshServiceCommercialVisibility();return;}
+ if(serviceCatalogShortcutKey===key)return;
+ serviceCatalogShortcutKey=key;const serial=++serviceCatalogShortcutSerial;link.hidden=true;link.removeAttribute('href');refreshServiceCommercialVisibility();
+ CithelaCloud.professionalQuoteAccess().then(allowed=>{
+   const now=CithelaCloud.state();
+   if(serial!==serviceCatalogShortcutSerial||now.session?.user?.id!==uid||now.tenant?.id!==tenant.id||!['owner','admin'].includes(now.membership?.role)||!professionalCloudReady())return;
+   if(allowed){link.href='./presupuestos/cloud.html#tenant='+encodeURIComponent(tenant.id)+'&view=catalog';link.hidden=false;}
+   refreshServiceCommercialVisibility();
+ }).catch(()=>{if(serial===serviceCatalogShortcutSerial){serviceCatalogShortcutKey=null;link.hidden=true;refreshServiceCommercialVisibility();}});
+}
 function updateHealthShortcut(active,tenant,role){
+ updateServiceCatalogShortcut(active,tenant,role);
  const link=$('professional-health-settings');
  const button=$('cloud-health-request'),info=$('cloud-health-request-status');
  if(!link||!button||!info)return;
  if(!active||!tenant?.id||!['owner','admin'].includes(role)){
    button.disabled=true;info.textContent='';
-   link.hidden=true;healthShortcutTenant=null;return;
+   link.hidden=true;link.removeAttribute("href");healthShortcutTenant=null;refreshServiceCommercialVisibility();return;
  }
  if(healthShortcutTenant===tenant.id)return;
- healthShortcutTenant=tenant.id;link.hidden=true;button.disabled=true;info.textContent='';
+ healthShortcutTenant=tenant.id;link.hidden=true;link.removeAttribute('href');refreshServiceCommercialVisibility();button.disabled=true;info.textContent='';
  CithelaCloud.professionalPackages().then(status=>{
    const now=CithelaCloud.state();
    if(now.tenant?.id!==tenant.id||!professionalCloudReady())return;
    const module=(status.modules||[]).find(item=>item.code==='salud');
    link.hidden=!['requested','pilot','active'].includes(module?.state);
+   if(!link.hidden)link.href='./configurar-coberturas.html#tenant='+encodeURIComponent(tenant.id);
+   refreshServiceCommercialVisibility();
    button.disabled=healthRequestBusy||!module||!link.hidden;
    info.textContent=module?.state==='requested'?'Solicitud registrada; pendiente de activación.':!link.hidden?'Módulo solicitado o habilitado.':'Solicitalo solo si tu actividad lo requiere.';
- }).catch(()=>{if(CithelaCloud.state().tenant?.id===tenant.id){link.hidden=true;button.disabled=true;info.textContent='No se pudo consultar el módulo.';healthShortcutTenant=null;}});
+ }).catch(()=>{if(CithelaCloud.state().tenant?.id===tenant.id){link.hidden=true;refreshServiceCommercialVisibility();button.disabled=true;info.textContent='No se pudo consultar el módulo.';healthShortcutTenant=null;}});
 }
 function applyAgendaFoldsMode(active){
   const panel=$('agenda-weekly-details');
