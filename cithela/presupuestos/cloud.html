@@ -12,6 +12,14 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "DM Sans",sans-serif}
 button,input,select,textarea{font:inherit}
+/* iOS zooms focused controls with computed font sizes below 16px. */
+input,select,textarea,.field input,.field select,.field textarea,dialog textarea{font-size:16px}
+.quote-identity{margin:12px 0 0;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.quote-identity strong,.quote-identity small{display:block}
+.quote-identity small{font-size:11px;color:var(--ink2);margin-top:3px}
+.history-entry{border:1px solid var(--line);border-radius:12px;margin-top:8px;padding:10px;overflow-wrap:anywhere}
+.history-entry .list-button{border:0;margin:0;padding:4px 2px}
+.history-entry .actions{margin-top:8px}
 button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #90cabe;outline-offset:2px}
 header{background:var(--white);border-bottom:1px solid var(--line);min-height:64px;padding:10px max(16px,calc((100vw - 1100px)/2));display:flex;align-items:center;gap:14px}
@@ -126,14 +134,11 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
            <select id="patient" required><option value="">Seleccioná un paciente</option></select>
          </label>
          <div class="grid2">
-           <label class="field">Referencia automática
-             <input id="reference" readonly placeholder="Se genera al guardar" aria-describedby="reference-help">
-             <span id="reference-help" class="muted">Identificador único; no necesita completarse.</span>
-           </label>
            <label class="field">Validez
              <select id="validity"><option value="7">7 días</option><option value="15">15 días</option><option value="30">30 días</option></select>
            </label>
          </div>
+         <div class="quote-identity" id="quote-identity" hidden><strong id="quote-title"></strong><small id="reference"></small></div>
        </div>
        <div class="panel">
          <h2>Conceptos y precios</h2>
@@ -160,6 +165,7 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
      <section id="quote-summary" data-panel="summary" hidden>
        <div class="panel">
          <div class="row"><h2 style="margin:0">Resumen</h2><span class="status" id="quote-status">Borrador</span></div>
+         <div class="quote-identity" id="summary-identity" hidden><strong id="summary-title"></strong><small id="summary-reference"></small></div>
          <div class="bar"></div>
          <div class="row"><span>Subtotal</span><strong id="subtotal">—</strong></div>
          <label class="field" style="margin-top:13px">Descuento (ARS)
@@ -171,7 +177,7 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
          <button class="btn primary full" id="save-quote" type="button">Guardar presupuesto</button>
          <button class="btn soft full" id="duplicate-quote" type="button" style="margin-top:9px" hidden>Duplicar como nuevo</button>
          <div class="actions" style="margin-top:9px">
-           <button class="btn" id="print-quote" type="button" disabled>Generar PDF</button>
+           <button class="btn" id="print-quote" type="button" disabled>Ver PDF</button>
            <button class="btn soft" id="prepare-share" type="button" disabled>WhatsApp</button>
          </div>
          <div class="bar"></div>
@@ -247,7 +253,7 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
      <section id="quote-history" data-panel="history" hidden>
        <div class="panel">
          <h2>Historial del paciente</h2>
-         <p class="muted">Se muestran hasta los 100 presupuestos más recientes del paciente seleccionado.</p>
+         <p class="muted">Se muestran hasta los 100 presupuestos más recientes de la persona seleccionada. Podés abrir o compartir el PDF de cada presupuesto guardado.</p>
          <div id="quote-list"></div>
        </div>
      </section>
@@ -269,8 +275,10 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
   <div class="actions">
     <a id="pdf-open" class="btn primary" target="_blank" rel="noopener">Abrir PDF</a>
     <a id="pdf-download" class="btn" download>Descargar PDF</a>
+    <button id="pdf-share" class="btn soft" type="button" hidden>Compartir PDF</button>
     <button id="close-pdf" class="btn" type="button">Cerrar</button>
   </div>
+  <p id="pdf-feedback" class="muted" role="status"></p>
 </dialog>
 <dialog id="share-dialog" aria-labelledby="share-title">
   <h2 id="share-title">Preparar mensaje</h2>
