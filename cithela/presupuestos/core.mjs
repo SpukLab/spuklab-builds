@@ -46,6 +46,18 @@ export function calculateQuote(lines, discountMinor=0) {
   return Object.freeze({currency:CURRENCY,lines:Object.freeze(snapshot),subtotalMinor,discountMinor,totalMinor:subtotalMinor-discountMinor});
 }
 
+// A percentage is an input convenience; the existing server contract stores exact minor units.
+export function discountQuote(lines,mode,value){
+  const base=calculateQuote(lines);
+  const raw=String(value??"").trim()||"0";
+  if(mode==="amount")return calculateQuote(lines,pesosToMinor(raw));
+  if(mode!=="percent")throw new RangeError("Tipo de descuento inválido.");
+  const bps=pesosToMinor(raw);
+  if(bps>10000)throw new RangeError("El descuento debe estar entre 0 y 100 %.");
+  const discount=Number((BigInt(base.subtotalMinor)*BigInt(bps)+5000n)/10000n);
+  return calculateQuote(lines,discount);
+}
+
 export function whatsappSummary({professional, patient, reference, validity, quote}) {
   if (!quote || quote.currency !== CURRENCY || !Array.isArray(quote.lines)) throw new TypeError("Presupuesto inválido.");
   const header = ["*Presupuesto estimado*", "Profesional: " + String(professional ?? "").trim(),
