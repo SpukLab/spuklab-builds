@@ -53,3 +53,18 @@ test("SQL has one complete migration and checks current commercial package",()=>
   assert.match(sql,/g\.expires_at>statement_timestamp\(\)/);
   assert.match(sql,/commercial_entitlement_snapshot\(p_tenant_id,statement_timestamp\(\)\)/);
 });
+
+test("Services exposes the commercial catalog only after owner/admin and quote access checks",()=>{
+  const start=main.indexOf('function updateServiceCatalogShortcut(');
+  const end=main.indexOf('function updateHealthShortcut(',start);
+  const guard=main.slice(start,end);
+  assert.match(main,/id="cfg-service-commercial" hidden/);
+  assert.match(guard,/professionalQuoteAccess\(\)/);
+  assert.match(guard,/now\.session\?\.user\?\.id!==uid/);
+  assert.match(guard,/now\.tenant\?\.id!==tenant\.id/);
+  assert.match(guard,/\['owner','admin'\]/);
+  assert.match(guard,/view=catalog/);
+  assert.match(ui,/catalogRequested&&canView\("catalog"\)/);
+  const coverage=fs.readFileSync(new URL("../configurar-coberturas.html",import.meta.url),"utf8");
+  assert.match(coverage,/state\.accounts\.some\(a=>a\.tenant_id===target\)/);
+});
