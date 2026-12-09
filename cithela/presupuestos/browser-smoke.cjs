@@ -167,6 +167,15 @@ async function main(){
       await page.locator(".quote-tab[data-view=editor]").click();
       assert.equal(await page.locator("#lines .item").count(),1);
       await page.locator(".quote-tab[data-view=summary]").click();
+      await page.locator("#discount-mode").selectOption("percent");
+      await page.locator("#discount").fill("10");
+      assert.match(await page.locator("#total").innerText(),/63\.000/);
+      await page.locator("#discount").fill("101");
+      assert.match(await page.locator("#subtotal").innerText(),/70\.000/);
+      assert.equal(await page.locator("#save-quote").isDisabled(),true);
+      await page.locator("#discount").fill("");
+      assert.match(await page.locator("#total").innerText(),/70\.000/);
+      await page.locator("#discount-mode").selectOption("amount");
       await page.locator("#discount").fill("500");
       assert.match(await page.locator("#total").innerText(),/69\.500/);
       await page.locator("#save-quote").click();
@@ -197,6 +206,7 @@ async function main(){
       assert.equal(await page.locator("#add-line").isDisabled(),true);
       assert.equal(await page.locator("#save-quote").isDisabled(),true);
       assert.equal(await page.locator("#save-quote").innerText(),"Presupuesto enviado");
+      assert.equal(await page.locator("#mark-rejected").innerText(),"No aceptado");
       if(width===390){
         // The RPC succeeds but the following list refresh fails: never create
         // a second quote when the professional repeats the action.
