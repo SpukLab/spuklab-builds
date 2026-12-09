@@ -1,6 +1,6 @@
 # CITHELA · Presupuestos — activación controlada y salida a piloto
 
-**Estado: pendiente de lanzamiento.** Documento operativo para el equipo técnico, no un procedimiento que deba ejecutar el profesional. No activar para clientes mientras falte un control. Actualización 24/11: el RPC requiere también catálogo de paquetes disponible, grant individual `pilot`/`active` vigente y acceso comercial efectivo `can_book`. La habilitación técnica sola ya no alcanza.
+**Estado: módulo instalado; un establecimiento en piloto controlado, lanzamiento general pendiente.** Documento operativo para el equipo técnico, no un procedimiento que deba ejecutar el profesional. No activar para clientes mientras falte un control. Actualización 24/11: el RPC requiere también catálogo de paquetes disponible, grant individual `pilot`/`active` vigente y acceso comercial efectivo `can_book`. La habilitación técnica sola ya no alcanza.
 
 ## 1. Preparación
 
@@ -98,3 +98,23 @@ No automatizar envíos de WhatsApp, cobros, facturas ni acciones clínicas en es
 
 ## Aprobación visual y preparación de integración
 La demostración aislada #234 fue aprobada por el responsable. La ficha profesional ahora solicita `settings.get` al RPC real; el botón empieza oculto y solo aparece con permiso confirmado. La apertura vuelve a consultar el servidor. Sin esquema, paquete, grant vigente o habilitación técnica, el acceso queda oculto. La aprobación visual no sustituye backup/restore, pruebas JWT reales ni política de retención. Mantener el catálogo no disponible y no activar establecimientos mientras falten esos controles.
+
+## Verificación operativa 09/12/2026
+
+Se comprobó en la base CITHELA, mediante consultas de solo lectura y sin extraer registros personales:
+- Las tablas de presupuestos, catálogo y habilitaciones existen y tienen RLS activo.
+- El RPC cithela_quote_command existe; authenticated no tiene SELECT directo sobre presupuestos y anon no tiene EXECUTE sobre el RPC.
+- Los catálogos de Salud y Presupuestos están disponibles, sin precio publicado.
+- Existe una única habilitación técnica activa, con odontología habilitada, vinculada a un grant vigente de Presupuestos. Esto no sustituye la comprobación de can_book y de una sesión real.
+- El PR #277 está integrado; los siete workflows de esa revisión, incluida integración SQL aislada, concluyeron exitosamente.
+- Respaldo cifrado de esquemas de aplicación y restauración aislada verificados. La cobertura completa de Auth, Storage y permisos originales sigue pendiente.
+
+No ejecutar nuevamente la activación ilustrativa de la sección 5 ni ampliar grants para hacer las pruebas. La siguiente prueba debe usar exclusivamente el establecimiento ya habilitado, previa verificación de que es la cuenta QA autorizada.
+
+### Sesión de aceptación del piloto existente
+1. Ingresar con la cuenta profesional de QA en Safari físico. Abrir una ficha ficticia y comprobar que Presupuestos aparece sin parámetros de previsualización.
+2. Crear un presupuesto de ejemplo en ARS con dos ítems, cantidad, descuento y vigencia; comprobar cálculo y persistencia tras recargar. En odontología, contrastar el precio particular y la cobertura configurada.
+3. Revisar PDF y texto de WhatsApp sin enviarlos a clientes reales. Cambiar la sesión y verificar que los datos de la cuenta anterior desaparecen. Ejecutar los escenarios de aislamiento JWT de la sección 3 con cuentas QA distintas.
+4. Registrar únicamente resultados de prueba y referencias no sensibles. No publicar precios ni ampliar módulos hasta completar retención, restauración y aceptación.
+
+Ante una discrepancia, conservar la evidencia no sensible, no repetir escrituras y revisar antes de ampliar el piloto. El estado anterior documentado como no disponible es histórico, no una instrucción para revertir el catálogo actual.
