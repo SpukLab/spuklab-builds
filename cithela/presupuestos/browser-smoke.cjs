@@ -122,7 +122,7 @@ async function main(){
       const errors=[];
       page.on("pageerror",error=>errors.push(error.message));
       await page.route("**/*",route=>{
-        if(route.request().url().startsWith(origin))return route.continue();
+        if(route.request().url().startsWith(origin)||route.request().url().startsWith("blob:"+origin+"/"))return route.continue();
         return route.abort();
       });
       await installMock(page);
