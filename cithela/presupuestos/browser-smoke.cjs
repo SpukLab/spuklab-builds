@@ -143,6 +143,14 @@ async function main(){
         });
       assert.equal(await page.locator("#patient").inputValue(),"b1000000-0000-4000-8000-000000000001");
       if(width===390){
+        await page.goto(origin+"/presupuestos/cloud.html#tenant=a1000000-0000-4000-8000-000000000001&view=catalog",{waitUntil:"domcontentloaded"});
+        await page.reload({waitUntil:"domcontentloaded"});
+        await page.locator("#quote-catalog:visible").waitFor();
+        assert.equal(await page.locator("#save-cat").isVisible(),true);
+        await page.goto(origin+"/presupuestos/cloud.html#tenant=a1000000-0000-4000-8000-000000000001&person=b1000000-0000-4000-8000-000000000001",{waitUntil:"domcontentloaded"});
+        await page.reload({waitUntil:"domcontentloaded"});
+        await page.locator("#workspace:visible").waitFor();
+        await page.waitForFunction(()=>document.getElementById("patient")?.value==="b1000000-0000-4000-8000-000000000001");
         assert.equal(await page.locator("#quote-catalog").isVisible(),false);
         await page.locator("#catalog-tab").click();
         assert.equal(await page.locator("#catalog-admin").evaluate(el=>el.open),true);
