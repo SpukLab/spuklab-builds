@@ -32,7 +32,7 @@ test("listado, impresión y mensajes usan snapshot del servidor",()=>{
   assert.match(ui,/dental_coverage:.*dentalCoverage/);
   assert.match(ui,/resetDental\(quote\.dental_coverage\)/);
   assert.match(ui,/resetDental\(previous\.dental_coverage\)/);
-  assert.match(ui,/\$\("print-dental"\)\.textContent=savedDentalNote\(q\)/);
+  assert.match(ui,/coverage:savedDentalNote\(q\)/);
   assert.match(ui,/savedDentalNote\(q\)/);
   assert.match(html,/No ingresar número de afiliación/);
 });

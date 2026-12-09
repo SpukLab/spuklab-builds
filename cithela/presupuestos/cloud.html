@@ -27,6 +27,12 @@ h3{font-size:15px;margin:0 0 8px}
 .intro{color:var(--ink2);margin:0 0 18px}
 .panel{background:white;border:1px solid var(--line);border-radius:15px;padding:20px;box-shadow:0 3px 12px #24373308}
 .panel+.panel{margin-top:15px}
+.quote-nav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;background:var(--bg)}
+.quote-tab{border:1px solid var(--line);border-radius:999px;background:white;color:var(--teal2);min-height:40px;padding:7px 12px;font-size:13px;font-weight:700}
+.quote-tab[aria-pressed="true"]{background:var(--teal);border-color:var(--teal);color:white}
+.quote-views{max-width:760px;margin:auto}
+#feedback:empty{display:none}
+#feedback:not(:empty){padding:8px 10px;background:var(--white);border-radius:8px}
 .layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:18px;align-items:start}
 .field{display:block;font-weight:700;font-size:12px;color:var(--ink2);margin:0 0 15px}
 .field input,.field select,.field textarea{display:block;width:100%;padding:11px 12px;background:#f8faf8;border:1px solid var(--line);border-radius:9px;margin-top:6px;color:var(--ink);min-height:44px;font-weight:500}
@@ -38,6 +44,8 @@ h3{font-size:15px;margin:0 0 8px}
 .btn.negative{color:var(--danger)}
 .btn:disabled{opacity:.42;cursor:default}
 .btn.full{width:100%}
+a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+#reference[readonly]{background:#f0f4f1;color:var(--ink2)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .actions>.btn{flex:1}
 .muted{font-size:12px;color:var(--ink2)}
@@ -102,16 +110,25 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
      <div><strong id="tenant-name"></strong><div class="muted" id="role-name"></div></div>
      <button class="btn soft" id="new-quote" type="button">+ Nuevo</button>
    </div>
-   <div class="layout">
-     <section>
+   <nav class="quote-nav" aria-label="Secciones de presupuestos">
+     <button class="quote-tab" type="button" data-view="editor" aria-pressed="true" aria-controls="quote-editor">Presupuesto</button>
+     <button class="quote-tab" type="button" data-view="summary" aria-pressed="false" aria-controls="quote-summary">Resumen</button>
+     <button class="quote-tab" id="catalog-tab" type="button" data-view="catalog" aria-pressed="false" aria-controls="quote-catalog" hidden>Catálogo</button>
+     <button class="quote-tab" id="coverage-tab" type="button" data-view="coverage" aria-pressed="false" aria-controls="quote-coverage" hidden>Coberturas</button>
+     <button class="quote-tab" type="button" data-view="history" aria-pressed="false" aria-controls="quote-history">Historial</button>
+   </nav>
+   <p class="muted" id="feedback" role="status" aria-live="polite"></p>
+   <div class="quote-views">
+     <section id="quote-editor" data-panel="editor">
        <div class="panel">
          <h2>Datos del presupuesto</h2>
          <label class="field">Paciente
            <select id="patient" required><option value="">Seleccioná un paciente</option></select>
          </label>
          <div class="grid2">
-           <label class="field">Referencia
-             <input id="reference" disabled placeholder="Se asigna al guardar">
+           <label class="field">Referencia automática
+             <input id="reference" readonly placeholder="Se genera al guardar" aria-describedby="reference-help">
+             <span id="reference-help" class="muted">Identificador único; no necesita completarse.</span>
            </label>
            <label class="field">Validez
              <select id="validity"><option value="7">7 días</option><option value="15">15 días</option><option value="30">30 días</option></select>
@@ -138,9 +155,64 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
          <div class="bar"></div>
          <div id="lines" aria-live="polite"></div>
        </div>
+       <button class="btn primary full" style="margin-top:12px" data-view="summary" type="button">Revisar resumen</button>
+     </section>
+     <section id="quote-summary" data-panel="summary" hidden>
+       <div class="panel">
+         <div class="row"><h2 style="margin:0">Resumen</h2><span class="status" id="quote-status">Borrador</span></div>
+         <div class="bar"></div>
+         <div class="row"><span>Subtotal</span><strong id="subtotal">—</strong></div>
+         <label class="field" style="margin-top:13px">Descuento (ARS)
+           <input id="discount" inputmode="decimal" value="0">
+         </label>
+         <div class="bar"></div>
+         <div class="row"><strong>Total</strong><span class="total" id="total">—</span></div>
+         <p class="muted">Presupuesto orientativo. La confirmación del tratamiento corresponde al profesional.</p>
+         <button class="btn primary full" id="save-quote" type="button">Guardar presupuesto</button>
+         <button class="btn soft full" id="duplicate-quote" type="button" style="margin-top:9px" hidden>Duplicar como nuevo</button>
+         <div class="actions" style="margin-top:9px">
+           <button class="btn" id="print-quote" type="button" disabled>Generar PDF</button>
+           <button class="btn soft" id="prepare-share" type="button" disabled>WhatsApp</button>
+         </div>
+         <div class="bar"></div>
+         <h3>Seguimiento</h3>
+         <div class="actions">
+           <button class="btn" id="mark-sent" type="button" disabled>Marcar enviado</button>
+           <button class="btn" id="mark-accepted" type="button" disabled>Aceptado</button>
+           <button class="btn negative" id="mark-rejected" type="button" disabled>Rechazado</button>
+         </div>
+         <p class="muted">El estado «Enviado» se confirma manualmente después de compartirlo.</p>
+
+       </div>
+
+     </section>
+     <section id="quote-catalog" data-panel="catalog" hidden>
+       <details class="panel" id="catalog-admin" hidden>
+         <summary class="catalog-title">Catálogo de servicios y precios <small>Crear y actualizar valores reutilizables</small></summary>
+         <p class="muted">Guardá valores de referencia reutilizables. El precio podrá ajustarse en cada presupuesto sin modificar el catálogo.</p>
+         <label class="field">Crear o editar un precio
+           <select id="catalog-edit"><option value="">+ Nuevo precio</option></select>
+         </label>
+         <label class="field">Servicio de la agenda (opcional)
+           <select id="service-id"><option value="">No vincular</option></select>
+         </label>
+         <label class="field">Nombre
+           <input id="cat-name" maxlength="160" placeholder="Ej. Limpieza dental">
+         </label>
+         <label class="field">Precio habitual (ARS)
+           <input id="cat-price" inputmode="decimal" placeholder="35000">
+         </label>
+         <div class="actions">
+           <button class="btn soft" id="save-cat" type="button">Guardar en catálogo</button>
+           <button class="btn negative" id="archive-cat" type="button" disabled>Archivar</button>
+         </div>
+       </details>
+       <button class="btn full" style="margin-top:12px" data-view="editor" type="button">Volver al presupuesto</button>
+     </section>
+     <section id="quote-coverage" data-panel="coverage" hidden>
        <section class="panel" id="dental-panel" hidden>
          <h2>Obra social / prepaga</h2>
-         <p class="muted">Solo para el establecimiento odontológico habilitado. Los importes se ingresan manualmente; CITHELA no consulta autorizaciones.</p>
+         <p class="muted">Cobertura de este presupuesto. Los importes se ingresan manualmente; CITHELA no consulta autorizaciones.</p>
          <label class="field">Modalidad
            <select id="dental-kind">
              <option value="particular">Particular</option>
@@ -170,60 +242,15 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
          <p class="muted" id="dental-summary" aria-live="polite">Atención particular.</p>
          <p class="muted">No ingresar número de afiliación, documentación clínica ni diagnósticos.</p>
        </section>
-       <details class="panel" id="catalog-admin" hidden>
-         <summary class="catalog-title">Precios del establecimiento <small>Administrar catálogo</small></summary>
-         <p class="muted">Guardá valores de referencia reutilizables. El precio podrá ajustarse en cada presupuesto sin modificar el catálogo.</p>
-         <label class="field">Crear o editar un precio
-           <select id="catalog-edit"><option value="">+ Nuevo precio</option></select>
-         </label>
-         <label class="field">Servicio de la agenda (opcional)
-           <select id="service-id"><option value="">No vincular</option></select>
-         </label>
-         <label class="field">Nombre
-           <input id="cat-name" maxlength="160" placeholder="Ej. Limpieza dental">
-         </label>
-         <label class="field">Precio habitual (ARS)
-           <input id="cat-price" inputmode="decimal" placeholder="35000">
-         </label>
-         <div class="actions">
-           <button class="btn soft" id="save-cat" type="button">Guardar en catálogo</button>
-           <button class="btn negative" id="archive-cat" type="button" disabled>Archivar</button>
-         </div>
-       </details>
+       <button class="btn full" style="margin-top:12px" data-view="summary" type="button">Ver resumen</button>
      </section>
-     <aside>
-       <div class="panel">
-         <div class="row"><h2 style="margin:0">Resumen</h2><span class="status" id="quote-status">Borrador</span></div>
-         <div class="bar"></div>
-         <div class="row"><span>Subtotal</span><strong id="subtotal">—</strong></div>
-         <label class="field" style="margin-top:13px">Descuento (ARS)
-           <input id="discount" inputmode="decimal" value="0">
-         </label>
-         <div class="bar"></div>
-         <div class="row"><strong>Total</strong><span class="total" id="total">—</span></div>
-         <p class="muted">Presupuesto orientativo. La confirmación del tratamiento corresponde al profesional.</p>
-         <button class="btn primary full" id="save-quote" type="button">Guardar presupuesto</button>
-         <button class="btn soft full" id="duplicate-quote" type="button" style="margin-top:9px" hidden>Duplicar como nuevo</button>
-         <div class="actions" style="margin-top:9px">
-           <button class="btn" id="print-quote" type="button" disabled>PDF</button>
-           <button class="btn soft" id="prepare-share" type="button" disabled>WhatsApp</button>
-         </div>
-         <div class="bar"></div>
-         <h3>Seguimiento</h3>
-         <div class="actions">
-           <button class="btn" id="mark-sent" type="button" disabled>Marcar enviado</button>
-           <button class="btn" id="mark-accepted" type="button" disabled>Aceptado</button>
-           <button class="btn negative" id="mark-rejected" type="button" disabled>Rechazado</button>
-         </div>
-         <p class="muted">El estado «Enviado» se confirma manualmente después de compartirlo.</p>
-         <p class="muted" id="feedback" role="status" aria-live="polite"></p>
-       </div>
+     <section id="quote-history" data-panel="history" hidden>
        <div class="panel">
          <h2>Historial del paciente</h2>
          <p class="muted">Se muestran hasta los 100 presupuestos más recientes del paciente seleccionado.</p>
          <div id="quote-list"></div>
        </div>
-     </aside>
+     </section>
    </div>
  </div>
 </main>
@@ -236,6 +263,15 @@ dialog textarea{display:block;width:100%;height:260px;padding:13px;resize:vertic
  <p id="print-dental"></p>
  <p class="footer">Presupuesto sujeto a evaluación y confirmación profesional. No constituye factura ni comprobante de pago.</p>
 </div>
+<dialog id="pdf-dialog" aria-labelledby="pdf-title">
+  <h2 id="pdf-title">PDF del presupuesto</h2>
+  <p class="muted">El archivo está listo. Abrilo para ver y compartir; en iPhone usá Compartir para guardarlo en Archivos.</p>
+  <div class="actions">
+    <a id="pdf-open" class="btn primary" target="_blank" rel="noopener">Abrir PDF</a>
+    <a id="pdf-download" class="btn" download>Descargar PDF</a>
+    <button id="close-pdf" class="btn" type="button">Cerrar</button>
+  </div>
+</dialog>
 <dialog id="share-dialog" aria-labelledby="share-title">
   <h2 id="share-title">Preparar mensaje</h2>
   <p class="muted">Revisá destinatario y contenido. Esta función no envía automáticamente.</p>
