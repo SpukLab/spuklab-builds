@@ -103,10 +103,27 @@ function renderQuotes(){
       '<small>'+escape(q.status.toUpperCase())+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small></button>';
   }).join(""):'<p class="muted">Este paciente aún no tiene presupuestos.</p>';
   $("quote-list").querySelectorAll("[data-quote]").forEach(button=>{
-    button.addEventListener("click",()=>loadQuote(button.dataset.quote));
+    button.addEventListener("click",()=>{if(!confirmDiscard())return;loadQuote(button.dataset.quote);showView("summary");});
   });
 }
+let activeView="editor";
+function canView(view){
+  if(view==="catalog")return ["owner","admin"].includes(state.role);
+  if(view==="coverage")return state.dentalEnabled;
+  return ["editor","summary","history"].includes(view);
+}
+function showView(view,{scroll=true}={}){
+  if(!canView(view))view="editor";
+  activeView=view;
+  document.querySelectorAll("[data-panel]").forEach(el=>{el.hidden=el.dataset.panel!==view;});
+  document.querySelectorAll(".quote-tab").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.view===view)));
+  if(view==="catalog")$("catalog-admin").open=true;
+  if(scroll)document.querySelector(".quote-nav").scrollIntoView({block:"start",behavior:"instant"});
+}
 function render(){
+  $("catalog-tab").hidden=!canView("catalog");
+  $("coverage-tab").hidden=!canView("coverage");
+  if(!canView(activeView))showView("editor",{scroll:false});
   const editable=isEditable();
   $("dental-panel").hidden=!state.dentalEnabled;
   const covered=state.dentalEnabled&&$("dental-kind").value!=="particular";
@@ -330,6 +347,7 @@ function populatePeople(){
     state.people.map(p=>'<option value="'+escape(p.id)+'">'+escape(p.display_name)+'</option>').join("");
 }
 function mountEvents(){
+  document.querySelectorAll("[data-view]").forEach(button=>button.addEventListener("click",()=>showView(button.dataset.view)));
   for(const id of ["dental-kind","dental-provider","dental-plan","dental-status","dental-amount"]){
     $(id).addEventListener(["dental-provider","dental-plan","dental-amount"].includes(id)?"input":"change",markDirty);
   }
@@ -337,7 +355,7 @@ function mountEvents(){
     if(!confirmDiscard())event.preventDefault();
   });
   $("new-quote").addEventListener("click",()=>{
-    if(confirmDiscard())newQuote();
+    if(confirmDiscard()){newQuote();showView("editor");}
   });
   $("patient").addEventListener("change",()=>{
     const next=$("patient").value;
@@ -435,7 +453,10 @@ async function initialize(){
       state.sessionEpoch++;
       state.people=[];state.services=[];state.catalog=[];state.quotes=[];
       state.lines=[];state.current=null;state.pendingRequest=null;state.api=null;
-      state.tenant=null;state.selectedPersonId="";state.dentalEnabled=false;
+      state.tenant=null;state.role=null;state.selectedPersonId="";state.dentalEnabled=false;
+      showView("editor",{scroll:false});
+      $("catalog-tab").hidden=true;$("coverage-tab").hidden=true;
+      $("feedback").textContent="";
       clearPdf();
       if($("share-dialog").open)$("share-dialog").close();
       $("patient").innerHTML="";
@@ -466,6 +487,7 @@ async function initialize(){
     $("workspace").hidden=false;
     $("bootstrap-message").hidden=true;
     newQuote();
+    showView("editor",{scroll:false});
     // Prefill from the patient's card; accept only a person in this tenant.
     const target=targetParams.get("person");
     if(target && state.people.some(p=>p.id===target)){
