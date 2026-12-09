@@ -103,7 +103,7 @@ function renderQuotes(){
       '<small>'+escape(q.status.toUpperCase())+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small></button>';
   }).join(""):'<p class="muted">Este paciente aún no tiene presupuestos.</p>';
   $("quote-list").querySelectorAll("[data-quote]").forEach(button=>{
-    button.addEventListener("click",()=>{if(!confirmDiscard())return;loadQuote(button.dataset.quote);showView("summary");});
+    button.addEventListener("click",()=>{if(loadQuote(button.dataset.quote))showView("summary");});
   });
 }
 let activeView="editor";
@@ -118,7 +118,7 @@ function showView(view,{scroll=true}={}){
   document.querySelectorAll("[data-panel]").forEach(el=>{el.hidden=el.dataset.panel!==view;});
   document.querySelectorAll(".quote-tab").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.view===view)));
   if(view==="catalog")$("catalog-admin").open=true;
-  if(scroll)document.querySelector(".quote-nav").scrollIntoView({block:"start",behavior:"instant"});
+  if(scroll)document.querySelector(".quote-nav").scrollIntoView({block:"start",behavior:"auto"});
 }
 function render(){
   $("catalog-tab").hidden=!canView("catalog");
@@ -218,7 +218,7 @@ function loadQuote(id){
   $("discount").value=String(Number(quote.discount_minor)/100);
   $("validity").value=String(quote.validity_days);
   resetDental(quote.dental_coverage);
-  message("");render();
+  message("");render();return true;
 }
 function duplicateQuote(){
   if(!state.current||state.busy||!confirmDiscard())return;
@@ -235,6 +235,7 @@ function duplicateQuote(){
   $("line-name").value="";$("line-price").value="";$("catalog-select").value="";
   render();
   message("Copia lista como borrador nuevo. El presupuesto original no cambió.");
+  showView("editor");
 }
 async function runBusy(task){
   if(state.busy)return;
