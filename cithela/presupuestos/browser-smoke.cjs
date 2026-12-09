@@ -152,6 +152,7 @@ async function main(){
         await page.locator(".quote-tab[data-view=editor]").click();
       }
       await page.locator("#catalog-select").selectOption("cat-demo-1");
+      assert.ok(await page.locator("#line-name").evaluate(el=>parseFloat(getComputedStyle(el).fontSize))>=16,"iOS input font size");
       await page.locator("#line-quantity").fill("2");
       await page.locator("#add-line").click();
       await page.locator(".quote-tab[data-view=summary]").click();
@@ -161,9 +162,10 @@ async function main(){
       await page.locator("#discount").fill("500");
       assert.match(await page.locator("#total").innerText(),/69\.500/);
       await page.locator("#save-quote").click();
-      await page.waitForFunction(()=>document.getElementById("reference").value==="P-DEMO-0001");
+      await page.waitForFunction(()=>document.getElementById("reference").textContent==="P-DEMO-0001");
       assert.equal(await page.locator("#print-quote").isEnabled(),true);
-      assert.notEqual(await page.locator("#reference").getAttribute("readonly"),null);
+      assert.equal(await page.locator("#reference").evaluate(el=>el.tagName),"SMALL");
+      assert.match(await page.locator("#summary-title").textContent(),/Paciente Ficticio A · Limpieza de ejemplo/);
       await page.locator("#print-quote").click();
       await page.locator("#pdf-dialog[open]").waitFor();
       const pdf=await page.locator("#pdf-open").evaluate(async a=>{
@@ -197,7 +199,7 @@ async function main(){
         await page.evaluate(()=>{window.__quoteQAFailNextList=true;});
         await page.locator("#save-quote").click();
         await page.waitForFunction(()=>
-          document.getElementById("reference").value==="P-DEMO-0002");
+          document.getElementById("reference").textContent==="P-DEMO-0002");
         assert.equal(await page.locator("#print-quote").isEnabled(),true);
         assert.equal(await page.evaluate(()=>window.__quoteQASavedCount()),2);
         assert.match(await page.locator("#feedback").innerText(),/guardado/);
@@ -213,10 +215,20 @@ async function main(){
         await page.locator("#new-quote").click();
         assert.equal(await page.locator("#lines .item").count(),0);
         await page.locator(".quote-tab[data-view=history]").click();
+        const firstPdf=page.locator("#quote-list [data-pdf='c1000000-0000-4000-8000-000000000001']");
+        assert.equal(await firstPdf.isVisible(),true);
+        await firstPdf.click();
+        await page.locator("#pdf-dialog[open]").waitFor();
+        const reopened=await page.locator("#pdf-open").evaluate(async a=>(await fetch(a.href)).text());
+        assert.match(reopened,/P-DEMO-0001/);
+        assert.match(reopened,/69\.500/);
+        assert.match(await page.locator("#pdf-download").getAttribute("download"),/Paciente-Ficticio-A-Limpieza-de-ejemplo/);
+        await page.locator("#close-pdf").click();
+        assert.equal(await page.locator("#reference").textContent(),"");
         await page.locator("#quote-list [data-quote='c1000000-0000-4000-8000-000000000001']").click();
         assert.equal(await page.locator("#quote-status").innerText(),"Enviado");
         await page.locator("#duplicate-quote").click();
-        assert.equal(await page.locator("#reference").inputValue(),"");
+        assert.equal(await page.locator("#reference").textContent(),"");
         assert.equal(await page.locator("#quote-status").innerText(),"Borrador nuevo");
         assert.equal(await page.locator("#lines .item").count(),1);
         assert.equal(await page.evaluate(()=>window.__quoteQASavedCount()),2);
