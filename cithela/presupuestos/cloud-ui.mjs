@@ -94,16 +94,28 @@ function renderCatalog(){
     state.services.filter(s=>s.active).map(s=>
       '<option value="'+escape(s.id)+'">'+escape(s.name)+'</option>').join("");
 }
+function quoteTitle(person,items){
+  const names=(items||[]).map(i=>String(i.name||"").trim()).filter(Boolean);
+  return (person?.display_name||"Cliente / paciente")+" · "+(names[0]||"Presupuesto")+(names.length>1?" + "+(names.length-1):"");
+}
 function renderQuotes(){
   $("quote-list").innerHTML=state.quotes.length?state.quotes.map(q=>{
     const current=state.current?.id===q.id?" current":"";
     const classes={enviado:"sent",aceptado:"accepted",rechazado:"rejected"};
-    return '<button class="list-button'+current+'" type="button" data-quote="'+escape(q.id)+'">'+
-      '<strong>'+escape(q.reference)+' · '+escape(moneyARS(Number(q.total_minor)))+'</strong>'+
-      '<small>'+escape(q.status.toUpperCase())+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small></button>';
+    return '<div class="history-entry"><button class="list-button'+current+'" type="button" data-quote="'+escape(q.id)+'">'+
+      '<strong>'+escape(quoteTitle(currentPerson(),q.items))+'</strong>'+
+      '<small>'+escape(moneyARS(Number(q.total_minor)))+' · '+escape(q.status.toUpperCase())+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small>'+
+      '<small>'+escape(q.reference)+'</small></button>'+
+      '<div class="actions"><button class="btn" type="button" data-pdf="'+escape(q.id)+'"'+(state.busy?' disabled':'')+'>Ver / compartir PDF</button></div></div>';
   }).join(""):'<p class="muted">Este paciente aún no tiene presupuestos.</p>';
   $("quote-list").querySelectorAll("[data-quote]").forEach(button=>{
     button.addEventListener("click",()=>{if(loadQuote(button.dataset.quote))showView("summary");});
+  });
+  $("quote-list").querySelectorAll("[data-pdf]").forEach(button=>{
+    button.addEventListener("click",()=>{
+      const quote=state.quotes.find(q=>q.id===button.dataset.pdf);
+      if(quote&&!state.busy)openSavedPdf(quote);
+    });
   });
 }
 let activeView="editor";
@@ -150,7 +162,10 @@ function render(){
     state.lines.splice(Number(button.dataset.remove),1);
     markDirty();
   }));
-  $("reference").value=state.current?.reference||"";
+  const title=quoteTitle(currentPerson(),state.lines);
+  for(const id of ["quote-identity","summary-identity"])$(id).hidden=!state.current;
+  for(const id of ["quote-title","summary-title"])$(id).textContent=state.current?title:"";
+  for(const id of ["reference","summary-reference"])$(id).textContent=state.current?.reference||"";
   if(!storedReady())clearPdf();
   for(const id of ["validity","discount","catalog-select","line-name","line-price","line-quantity","add-line"]){
     $(id).disabled=!editable;
@@ -298,18 +313,23 @@ async function changeStatus(next){
     await updateSavedHistory(confirmed,"Estado confirmado: "+next+".");
   });
 }
-let pdfUrl=null;
+let pdfUrl=null,pdfFile=null;
 function clearPdf(){
   if(pdfUrl)URL.revokeObjectURL(pdfUrl);
-  pdfUrl=null;
+  pdfUrl=null;pdfFile=null;
+  $("pdf-share").hidden=true;$("pdf-feedback").textContent="";
   for(const id of ["pdf-open","pdf-download"])$(id).removeAttribute("href");
   if($("pdf-dialog").open)$("pdf-dialog").close();
 }
 function printQuote(){
   if(!storedReady()||state.busy)return;
+  openSavedPdf(state.current);
+}
+function openSavedPdf(q){
+  const person=currentPerson();
+  if(!state.api||!state.tenant||!person||q.person_id!==person.id||state.busy)return;
   clearPdf();
   try{
-    const q=state.current,person=currentPerson();
     const bytes=quotePdf({
       professional:state.tenant.display_name,patient:person.display_name,
       reference:q.reference,issued:new Date(q.created_at).toLocaleDateString("es-AR"),
@@ -319,10 +339,15 @@ function printQuote(){
       discount:Number(q.discount_minor)>0?moneyARS(Number(q.discount_minor)):"",
       total:moneyARS(Number(q.total_minor)),coverage:savedDentalNote(q)
     });
-    pdfUrl=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+    // Store no duplicate PDF in the database; recreate from the authorized saved record.
+    const filename="Presupuesto-"+quoteTitle(person,q.items).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"-").slice(0,80)+"-"+String(q.reference).replace(/[^a-zA-Z0-9_-]/g,"_")+".pdf";
+    const blob=new Blob([bytes],{type:"application/pdf"});
+    pdfUrl=URL.createObjectURL(blob);
+    if(typeof File==="function")pdfFile=new File([blob],filename,{type:"application/pdf"});
+    try{$("pdf-share").hidden=!(pdfFile&&navigator.canShare?.({files:[pdfFile]}));}catch{$("pdf-share").hidden=true;}
     $("pdf-open").href=pdfUrl;
     $("pdf-download").href=pdfUrl;
-    $("pdf-download").download="CITHELA-"+String(q.reference).replace(/[^a-zA-Z0-9_-]/g,"_")+".pdf";
+    $("pdf-download").download=filename;
     $("pdf-dialog").showModal();
   }catch{
     clearPdf();
@@ -427,6 +452,12 @@ function mountEvents(){
     $("cat-name").value="";$("cat-price").value="";$("service-id").value="";
     message("Servicio valorizado guardado.");
   }));
+  $("pdf-share").addEventListener("click",async()=>{
+    if(!pdfFile||!state.api)return;
+    const file=pdfFile;
+    try{await navigator.share({files:[file],title:"Presupuesto CITHELA"});}
+    catch(error){if(error?.name!=="AbortError"&&pdfFile===file)$("pdf-feedback").textContent="Abrí o descargá el PDF para compartirlo desde el dispositivo.";}
+  });
   $("close-pdf").addEventListener("click",clearPdf);
   $("pdf-dialog").addEventListener("close",()=>{if(!$("pdf-dialog").open)clearPdf();});
   window.addEventListener("pagehide",clearPdf);
@@ -462,6 +493,7 @@ async function initialize(){
       if($("share-dialog").open)$("share-dialog").close();
       $("patient").innerHTML="";
       $("quote-list").textContent="";
+      for(const id of ["quote-title","summary-title","reference","summary-reference"])$(id).textContent="";
       $("lines").textContent="";
       $("share-text").value="";
       $("print-lines").textContent="";
