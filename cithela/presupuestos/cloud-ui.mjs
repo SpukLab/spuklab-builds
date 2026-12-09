@@ -1,5 +1,5 @@
 import {quotePdf} from "./pdf.mjs";
-import {pesosToMinor,moneyARS,makeLine,calculateQuote,whatsappSummary} from "./core.mjs";
+import {pesosToMinor,moneyARS,makeLine,calculateQuote,discountQuote,whatsappSummary} from "./core.mjs";
 import {connectQuoteCloud} from "./cloud.mjs";
 import {dentalPaymentBreakdown,dentalCoverageNote} from "./odontologia.mjs";
 
@@ -24,7 +24,8 @@ function currentPerson(){return state.people.find(p=>p.id===$("patient").value)|
 function storedReady(){return !!state.current&&!state.dirty;}
 function isDraft(){return !state.current||state.current.status==="borrador";}
 function isEditable(){return !state.busy&&isDraft();}
-function buildSnapshot(){return calculateQuote(state.lines,pesosToMinor($("discount").value));}
+function buildSnapshot(){return discountQuote(state.lines,$("discount-mode").value,$("discount").value);}
+function statusLabel(status){return ({borrador:"Borrador",enviado:"Enviado",aceptado:"Aceptado",rechazado:"No aceptado"})[status]||"Solo lectura";}
 function dentalForm(totalMinor){
   if(!state.dentalEnabled)return undefined;
   const kind=$("dental-kind").value;
@@ -104,7 +105,7 @@ function renderQuotes(){
     const classes={enviado:"sent",aceptado:"accepted",rechazado:"rejected"};
     return '<div class="history-entry"><button class="list-button'+current+'" type="button" data-quote="'+escape(q.id)+'">'+
       '<strong>'+escape(quoteTitle(currentPerson(),q.items))+'</strong>'+
-      '<small>'+escape(moneyARS(Number(q.total_minor)))+' · '+escape(q.status.toUpperCase())+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small>'+
+      '<small>'+escape(moneyARS(Number(q.total_minor)))+' · '+escape(statusLabel(q.status))+' · '+escape(new Date(q.created_at).toLocaleDateString("es-AR"))+'</small>'+
       '<small>'+escape(q.reference)+'</small></button>'+
       '<div class="actions"><button class="btn" type="button" data-pdf="'+escape(q.id)+'"'+(state.busy?' disabled':'')+'>Ver / compartir PDF</button></div></div>';
   }).join(""):'<p class="muted">Este paciente aún no tiene presupuestos.</p>';
@@ -148,7 +149,7 @@ function render(){
   const roleLabels={owner:"Propietario",admin:"Administrador",operator:"Operador"};
   $("role-name").textContent="Acceso: "+(roleLabels[state.role]||"Profesional");
   $("quote-status").textContent=state.current
-    ?state.current.status[0].toUpperCase()+state.current.status.slice(1)
+    ?statusLabel(state.current.status)
     :"Borrador nuevo";
   $("quote-status").className="status"+(state.current?.status==="enviado"?" sent":state.current?.status==="aceptado"?" accepted":state.current?.status==="rechazado"?" rejected":"");
   $("lines").innerHTML=state.lines.length?state.lines.map((line,i)=>
@@ -167,7 +168,7 @@ function render(){
   for(const id of ["quote-title","summary-title"])$(id).textContent=state.current?title:"";
   for(const id of ["reference","summary-reference"])$(id).textContent=state.current?.reference||"";
   if(!storedReady())clearPdf();
-  for(const id of ["validity","discount","catalog-select","line-name","line-price","line-quantity","add-line"]){
+  for(const id of ["validity","discount","discount-mode","catalog-select","line-name","line-price","line-quantity","add-line"]){
     $(id).disabled=!editable;
   }
   $("patient").disabled=state.busy||!!state.current; // Cambiar paciente exige comenzar nuevo.
@@ -176,7 +177,7 @@ function render(){
     !state.current?"Guardar presupuesto":
     state.current.status==="borrador"?"Actualizar borrador":
     ({enviado:"Presupuesto enviado",aceptado:"Presupuesto aceptado",
-      rechazado:"Presupuesto rechazado"}[state.current.status]||"Solo lectura");
+      rechazado:"Presupuesto no aceptado"}[state.current.status]||"Solo lectura");
   $("duplicate-quote").hidden=!state.current;
   $("duplicate-quote").disabled=!state.current||state.busy;
   $("print-quote").disabled=!storedReady()||state.busy;
@@ -184,11 +185,26 @@ function render(){
   $("mark-sent").disabled=!storedReady()||state.current.status!=="borrador"||state.busy;
   $("mark-accepted").disabled=!storedReady()||state.current.status!=="enviado"||state.busy;
   $("mark-rejected").disabled=!storedReady()||!["borrador","enviado"].includes(state.current.status)||state.busy;
+  const percent=$("discount-mode").value==="percent";
+  $("discount-label").textContent=percent?"Descuento (%)":"Descuento (ARS)";
+  $("discount-note").textContent=percent?"Se guarda el importe calculado del descuento.":"";
+  $("discount-note").classList.remove("invalid");
+  $("subtotal").textContent="—";$("total").textContent="—";
+  let q=null;
   try{
-    const q=buildSnapshot();
-    $("subtotal").textContent=moneyARS(q.subtotalMinor);
-    $("total").textContent=moneyARS(q.totalMinor);
-    if(state.dentalEnabled){
+    if(state.lines.length){
+      $("subtotal").textContent=moneyARS(calculateQuote(state.lines).subtotalMinor);
+      q=buildSnapshot();
+      $("total").textContent=moneyARS(q.totalMinor);
+      if(percent)$("discount-note").textContent="Descuento: "+moneyARS(q.discountMinor)+". Al guardar se conserva este importe.";
+    }
+  }catch(e){
+    $("discount-note").textContent=e.message;
+    $("discount-note").classList.add("invalid");
+  }
+  if(!q)$("save-quote").disabled=true;
+  if(q&&state.dentalEnabled){
+    try{
       const dental=dentalForm(q.totalMinor);
       $("dental-summary").textContent=dental
         ?dentalCoverageNote(q.totalMinor,{
@@ -196,10 +212,10 @@ function render(){
           status:dental.status,coveredMinor:dental.covered_minor
         },moneyARS)
         :"Atención particular.";
+    }catch(e){
+      $("dental-summary").textContent=e.message;
+      $("save-quote").disabled=true;
     }
-  }catch(e){
-    $("subtotal").textContent="—";$("total").textContent="—";
-    if(state.lines.length)message(e.message,true);
   }
   renderQuotes();
 }
@@ -217,7 +233,7 @@ function newQuote(clearPatient=false){
   state.current=null;state.lines=[];state.dirty=false;state.pendingRequest=null;
   if(clearPatient)$("patient").value="";
   state.selectedPersonId=$("patient").value;
-  $("discount").value="0";$("validity").value="7";
+  $("discount-mode").value="amount";$("discount").value="0";$("validity").value="7";
   resetDental();
   $("line-name").value="";$("line-price").value="";$("line-quantity").value="1";$("catalog-select").value="";
   message("");
@@ -230,7 +246,7 @@ function loadQuote(id){
   $("patient").value=quote.person_id;
   state.selectedPersonId=quote.person_id;
   state.lines=quote.items.map(l=>makeLine({name:l.name,quantity:Number(l.quantity),unitMinor:Number(l.unit_minor)}));
-  $("discount").value=String(Number(quote.discount_minor)/100);
+  $("discount-mode").value="amount";$("discount").value=String(Number(quote.discount_minor)/100);
   $("validity").value=String(quote.validity_days);
   resetDental(quote.dental_coverage);
   message("");render();return true;
@@ -244,7 +260,7 @@ function duplicateQuote(){
   state.current=null;state.dirty=false;state.pendingRequest=null;
   state.selectedPersonId=previous.person_id;
   $("patient").value=previous.person_id;
-  $("discount").value=String(Number(previous.discount_minor)/100);
+  $("discount-mode").value="amount";$("discount").value=String(Number(previous.discount_minor)/100);
   $("validity").value=String(previous.validity_days);
   resetDental(previous.dental_coverage);
   $("line-name").value="";$("line-price").value="";$("catalog-select").value="";
@@ -295,7 +311,7 @@ async function changeStatus(next){
   const dialog={
     enviado:"¿Confirmás que compartiste este presupuesto con el paciente?",
     aceptado:"¿Confirmás la aceptación comunicada por el paciente?",
-    rechazado:"¿Confirmás que fue rechazado?"
+    rechazado:"¿Confirmás que el cliente no aceptó este presupuesto? Se conservará en el historial y no podrá editarse."
   }[next];
   if(!window.confirm(dialog))return;
   await runBusy(async()=>{
@@ -310,7 +326,7 @@ async function changeStatus(next){
       decided_at:["aceptado","rechazado"].includes(next)?new Date().toISOString():before.decided_at
     };
     keepSavedQuote(confirmed);
-    await updateSavedHistory(confirmed,"Estado confirmado: "+next+".");
+    await updateSavedHistory(confirmed,"Estado confirmado: "+statusLabel(next)+".");
   });
 }
 let pdfUrl=null,pdfFile=null;
@@ -409,6 +425,7 @@ function mountEvents(){
     }catch(e){message(e.message,true);}
   });
   $("discount").addEventListener("input",markDirty);
+  $("discount-mode").addEventListener("change",()=>{$("discount").value="0";markDirty();});
   $("validity").addEventListener("change",markDirty);
   $("save-quote").addEventListener("click",save);
   $("duplicate-quote").addEventListener("click",duplicateQuote);
