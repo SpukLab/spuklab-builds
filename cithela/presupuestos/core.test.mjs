@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {pesosToMinor,moneyARS,makeLine,calculateQuote,transitionStatus,whatsappSummary} from "./core.mjs";
+import {pesosToMinor,moneyARS,makeLine,calculateQuote,discountQuote,transitionStatus,whatsappSummary} from "./core.mjs";
 
 test("ARS sin errores de punto flotante",()=>{
   assert.equal(pesosToMinor("1000,05"),100005);
@@ -37,4 +37,16 @@ test("aceptación solo desde enviado; estados terminales",()=>{
   assert.equal(transitionStatus("enviado","aceptado"),"aceptado");
   assert.throws(()=>transitionStatus("borrador","aceptado"));
   assert.throws(()=>transitionStatus("aceptado","enviado"));
+});
+
+test("descuento porcentual exacto y campo vacío equivalente a cero",()=>{
+  const lines=[makeLine({name:"Servicio",unitMinor:10500000})];
+  assert.equal(discountQuote(lines,"percent","15").totalMinor,8925000);
+  assert.equal(discountQuote(lines,"percent","12,50").discountMinor,1312500);
+  assert.equal(discountQuote(lines,"amount","100").totalMinor,10490000);
+  assert.equal(discountQuote(lines,"amount","").totalMinor,10500000);
+  assert.equal(discountQuote(lines,"percent","").totalMinor,10500000);
+  assert.equal(discountQuote(lines,"percent","100").totalMinor,0);
+  assert.equal(discountQuote([makeLine({name:"Servicio",unitMinor:101})],"percent","50").discountMinor,51);
+  for(const value of ["100,01","-1","10.111","abc"])assert.throws(()=>discountQuote(lines,"percent",value));
 });
