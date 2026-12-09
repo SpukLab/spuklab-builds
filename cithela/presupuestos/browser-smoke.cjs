@@ -158,6 +158,20 @@ async function main(){
       await page.locator("#save-quote").click();
       await page.waitForFunction(()=>document.getElementById("reference").value==="P-DEMO-0001");
       assert.equal(await page.locator("#print-quote").isEnabled(),true);
+      assert.equal(await page.locator("#reference").getAttribute("readonly"),"");
+      await page.locator("#print-quote").click();
+      await page.locator("#pdf-dialog[open]").waitFor();
+      const pdf=await page.locator("#pdf-open").evaluate(async a=>{
+        const response=await fetch(a.href);
+        return {type:response.headers.get("Content-Type"),text:await response.text()};
+      });
+      assert.match(pdf.type,/application\/pdf/);
+      assert.match(pdf.text,/^%PDF-1\.4/);
+      assert.match(pdf.text,/P-DEMO-0001/);
+      assert.match(pdf.text,/69\.500/);
+      assert.match(pdf.text,/%%EOF/);
+      await page.locator("#close-pdf").click();
+      assert.equal(await page.locator("#pdf-open").getAttribute("href"),null);
       await page.locator("#prepare-share").click();
       await page.locator("#share-dialog[open]").waitFor();
       assert.match(await page.locator("#share-text").inputValue(),/Paciente Ficticio A/);
