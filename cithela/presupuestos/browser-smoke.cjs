@@ -142,6 +142,37 @@ async function main(){
           throw error;
         });
       assert.equal(await page.locator("#patient").inputValue(),"b1000000-0000-4000-8000-000000000001");
+      const tabs=await page.locator(".quote-nav").evaluate(nav=>{
+        const bounds=nav.getBoundingClientRect();
+        return [...nav.querySelectorAll(".quote-tab:not([hidden])")].map(button=>{
+          const rect=button.getBoundingClientRect(),range=document.createRange();
+          range.selectNodeContents(button);
+          const text=range.getBoundingClientRect();
+          return {label:button.textContent,fits:rect.left>=bounds.left-1&&rect.right<=bounds.right+1&&text.left>=rect.left-1&&text.right<=rect.right+1};
+        });
+      });
+      assert.equal(tabs.length,5);
+      assert.ok(tabs.every(t=>t.fits),"Clipped tabs at "+width+": "+JSON.stringify(tabs));
+      const topPositions=await page.evaluate(()=>{
+        window.scrollTo(0,0);
+        const nav=document.querySelector(".quote-nav");
+        const before=nav.getBoundingClientRect().top;
+        document.querySelector(".quote-tab[data-view=history]").click();
+        const after=nav.getBoundingClientRect().top;
+        document.querySelector(".quote-tab[data-view=editor]").click();
+        return {before,after};
+      });
+      assert.ok(Math.abs(topPositions.before-topPositions.after)<=2,"Unnecessary navigation jump");
+      const pinned=await page.evaluate(()=>{
+        const nav=document.querySelector(".quote-nav"),anchor=document.getElementById("quote-nav-anchor");
+        window.scrollTo(0,anchor.getBoundingClientRect().top+window.scrollY+60);
+        const before=nav.getBoundingClientRect().top;
+        document.querySelector(".quote-tab[data-view=history]").click();
+        const after=nav.getBoundingClientRect().top;
+        document.querySelector(".quote-tab[data-view=editor]").click();
+        return {before,after};
+      });
+      assert.ok(Math.abs(pinned.before-pinned.after)<=2,"Pinned navigation moved: "+JSON.stringify(pinned));
       if(width===390){
         await page.goto(origin+"/presupuestos/cloud.html#tenant=a1000000-0000-4000-8000-000000000001&view=catalog",{waitUntil:"domcontentloaded"});
         await page.reload({waitUntil:"domcontentloaded"});
