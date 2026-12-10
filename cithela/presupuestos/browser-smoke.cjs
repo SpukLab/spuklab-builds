@@ -23,8 +23,8 @@ function server(){
     });
   });
 }
-async function installMock(page){
-  await page.addInitScript(()=>{
+async function installMock(page,dentalEnabled=false){
+  await page.addInitScript(dentalEnabled=>{
     const tenant="a1000000-0000-4000-8000-000000000001";
     const patients=[{id:"b1000000-0000-4000-8000-000000000001",tenant_id:tenant,display_name:"Paciente Ficticio A"},
                     {id:"b2000000-0000-4000-8000-000000000002",tenant_id:tenant,display_name:"Paciente Ficticio B"}];
@@ -63,7 +63,7 @@ async function installMock(page){
       rpc:async(name,{p_tenant_id,p_command,p_payload})=>{
         if(name!=="cithela_quote_command"||p_tenant_id!==tenant)return {data:{ok:false,code:"forbidden"},error:null};
         switch(p_command){
-          case "settings.get":return {data:{ok:true,dental_enabled:false},error:null};
+          case "settings.get":return {data:{ok:true,dental_enabled:dentalEnabled},error:null};
           case "catalog.list":return {data:{ok:true,catalog},error:null};
           case "quote.list":
             if(window.__quoteQAFailNextList){
@@ -109,7 +109,7 @@ async function installMock(page){
       }
     };
     window.supabase={createClient:()=>api};
-  });
+  },dentalEnabled);
 }
 async function main(){
   const httpServer=server();
@@ -125,7 +125,8 @@ async function main(){
         if(route.request().url().startsWith(origin)||route.request().url().startsWith("blob:"+origin+"/"))return route.continue();
         return route.abort();
       });
-      await installMock(page);
+      const dentalEnabled=width!==1280;
+      await installMock(page,dentalEnabled);
       await page.goto(origin+"/presupuestos/cloud.html#tenant=a1000000-0000-4000-8000-000000000001&person=b1000000-0000-4000-8000-000000000001",
         {waitUntil:"domcontentloaded"});
       await page.locator("#workspace:visible").waitFor({timeout:15000}).catch(async error=>{ console.log("Quote bootstrap:",await page.locator("#bootstrap-message").textContent(),errors); throw error; });
@@ -151,7 +152,9 @@ async function main(){
           return {label:button.textContent,fits:rect.left>=bounds.left-1&&rect.right<=bounds.right+1&&text.left>=rect.left-1&&text.right<=rect.right+1};
         });
       });
-      assert.equal(tabs.length,5);
+      assert.equal(tabs.length,dentalEnabled?5:4);
+      assert.equal(tabs.some(t=>t.label==="Coberturas"),dentalEnabled);
+      assert.deepEqual(tabs.map(t=>t.label),dentalEnabled?["Presupuesto","Catálogo","Coberturas","Resumen","Historial"]:["Presupuesto","Catálogo","Resumen","Historial"]);
       assert.ok(tabs.every(t=>t.fits),"Clipped tabs at "+width+": "+JSON.stringify(tabs));
       const topPositions=await page.evaluate(()=>{
         window.scrollTo(0,0);
