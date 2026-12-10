@@ -127,11 +127,19 @@ function canView(view){
 }
 function showView(view,{scroll=true}={}){
   if(!canView(view))view="editor";
+  const nav=document.querySelector(".quote-nav");
+  const anchor=$("quote-nav-anchor");
+  const stickyTop=parseFloat(getComputedStyle(nav).top)||0;
+  const anchorY=anchor.getBoundingClientRect().top+window.scrollY-stickyTop;
+  const wasBelow=window.scrollY>anchorY+1;
   activeView=view;
   document.querySelectorAll("[data-panel]").forEach(el=>{el.hidden=el.dataset.panel!==view;});
   document.querySelectorAll(".quote-tab").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.view===view)));
   if(view==="catalog")$("catalog-admin").open=true;
-  if(scroll)document.querySelector(".quote-nav").scrollIntoView({block:"start",behavior:"auto"});
+  // Don't scroll a sticky element into view: Safari can jump between its natural
+  // and pinned positions. Keep the header position, returning only a deeply
+  // scrolled panel to the common navigation anchor.
+  if(scroll&&wasBelow)window.scrollTo({top:Math.max(0,anchorY),behavior:"auto"});
 }
 function render(){
   $("catalog-tab").hidden=!canView("catalog");
