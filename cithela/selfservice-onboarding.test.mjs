@@ -1,14 +1,15 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 const source=readFileSync(new URL('./commercial/selfservice-onboarding.js',import.meta.url),'utf8');
 const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate)};
-async function panel({available=true,session=null,resumeCode=null,admitError=null,testMode=false,testAuthorized=false,googleEnabled=false,googleError=false}={}){
+async function panel({available=true,session=null,resumeCode=null,admitError=null,testMode=false,testAuthorized=false,googleEnabled=false,googleError=false,captchaWait=null,resumeWait=null}={}){
  const nodes=new Map(),calls=[],n=id=>{if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,disabled:false,textContent:'',checked:false,events:{},attributes:{},setAttribute(name,value){this.attributes[name]=value},removeAttribute(name){delete this.attributes[name]},addEventListener(name,fn){this.events[name]=fn}});return nodes.get(id)};
- const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signUp:async input=>{calls.push(['signup',input]);return {data:{session:null},error:null}},verifyOtp:async input=>{calls.push(['verify-email',input]);return {data:{session:{user:{email:input.email,email_confirmed_at:'now'}}}}},signOut:async()=>({}),signInWithOAuth:async input=>{calls.push(['google',input]);return {error:googleError?Error('oauth_failed'):null}},signInWithPassword:async()=>({data:{session}})},functions:{invoke:async(_name,{body})=>{
-  calls.push([body.action,body.payload]);if(body.action==='test_status')return testAuthorized?{data:{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}}:{data:{ok:false,code:'admissions_closed'}};if(body.action==='resume')return resumeCode?{data:{ok:true,code:resumeCode}}:{data:{ok:false,code:'no_pending_admission'}};
+ let authCallback;
+ const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(callback){authCallback=callback},signUp:async input=>{calls.push(['signup',input]);return {data:{session:null},error:null}},verifyOtp:async input=>{calls.push(['verify-email',input]);return {data:{session:{user:{email:input.email,email_confirmed_at:'now'}}}}},signOut:async()=>({}),signInWithOAuth:async input=>{calls.push(['google',input]);return {error:googleError?Error('oauth_failed'):null}},signInWithPassword:async()=>({data:{session}})},functions:{invoke:async(_name,{body})=>{
+  calls.push([body.action,body.payload]);if(body.action==='test_status')return testAuthorized?{data:{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}}:{data:{ok:false,code:'admissions_closed'}};if(body.action==='resume'){if(resumeWait)await resumeWait;return resumeCode?{data:{ok:true,code:resumeCode}}:{data:{ok:false,code:'no_pending_admission'}};}
   if(admitError)return {error:{context:{json:async()=>({code:admitError})}}};return {data:{ok:true,code:'grant_ready'}};
  }}};
- const locations=[];const context={document:{getElementById:n},window:{supabase:{createClient:()=>client},CithelaAuthCaptcha:{wrap(){},config:async()=>({required:true,sitekey:'public-key'}),token:async()=>{calls.push(['captcha']);return 'fresh-admission-token'}},location:{search:testMode?'?prueba=1':'',assign:url=>locations.push(url)}},fetch:async url=>url.endsWith('/auth/v1/settings')?{ok:true,json:async()=>({external:{google:googleEnabled}})}:({ok:available,json:async()=>available?{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}:{ok:false,code:'capacity_reached'}}),AbortSignal,setTimeout,URLSearchParams};
- vm.runInNewContext(source,context);await flush();return {n,calls,locations};
+ const locations=[];const context={document:{getElementById:n},window:{supabase:{createClient:()=>client},CithelaAuthCaptcha:{wrap(){},config:async()=>({required:true,sitekey:'public-key'}),token:async()=>{calls.push(['captcha']);if(captchaWait)await captchaWait;return 'fresh-admission-token'}},location:{search:testMode?'?prueba=1':'',assign:url=>locations.push(url)}},fetch:async url=>url.endsWith('/auth/v1/settings')?{ok:true,json:async()=>({external:{google:googleEnabled}})}:({ok:available,json:async()=>available?{ok:true,code:'available',terms_version:'v1',sitekey:'public-key'}:{ok:false,code:'capacity_reached'}}),AbortSignal,setTimeout,URLSearchParams};
+ vm.runInNewContext(source,context);await flush();return {n,calls,locations,emit:newSession=>authCallback('SIGNED_IN',newSession)};
 }
 test('no account creation when capacity is unavailable; existing login remains usable',async()=>{const p=await panel({available:false});assert.equal(p.n('create').disabled,true);assert.equal(p.n('login').disabled,false);await p.n('register').events.submit({preventDefault(){}});assert.equal(p.calls.length,0)});
 test('previously granted users can finish onboarding even after the pool fills',async()=>{const p=await panel({available:false,session:{user:{email:'test@invalid.example',email_confirmed_at:'now'}},resumeCode:'grant_ready'});assert.equal(p.n('continue').hidden,false);assert.equal(p.n('activate').hidden,true);p.n('continue').events.click();assert.match(p.locations[0],/pilotTenant=1$/)});
@@ -80,4 +81,28 @@ test('already admitted account sees continuation instead of repeating trial cons
  assert.equal(p.n('trial-terms').hidden,true);
  assert.equal(p.n('continue').hidden,false);
  assert.equal(p.n('connected-title').textContent,'Tu prueba está autorizada');
+});
+
+test('changing account while admission CAPTCHA is pending cannot submit old consent',async()=>{
+ let release;const captchaWait=new Promise(resolve=>{release=resolve});
+ const a={user:{id:'a',email:'a@invalid.example',email_confirmed_at:'now'}};
+ const b={user:{id:'b',email:'b@invalid.example',email_confirmed_at:'now'}};
+ const p=await panel({session:a,captchaWait});
+ p.n('accept-terms').checked=true;
+ const pending=p.n('activate').events.click();
+ assert.ok(p.calls.some(c=>c[0]==='captcha'));
+ p.emit(b);release();await pending;await flush();
+ assert.equal(p.n('accept-terms').checked,false);
+ assert.ok(!p.calls.some(c=>c[0]==='admit'));
+ assert.equal(p.locations.length,0);
+});
+test('account change clears continuation from the previous identity synchronously',async()=>{
+ const a={user:{id:'a',email:'a@invalid.example',email_confirmed_at:'now'}};
+ const p=await panel({session:a,resumeCode:'grant_ready'});
+ assert.equal(p.n('continue').hidden,false);
+ p.emit(null);
+ assert.equal(p.n('continue').hidden,true);
+ p.n('continue').events.click();
+ assert.equal(p.locations.length,0);
+ await flush();
 });
