@@ -305,7 +305,7 @@ test('patient appointment dates are readable in Spanish and safe for malformed v
  assert.match(script,/escHtml\(patientReadableDate\(date.fecha\)\)/);
 });
 test('reservation confirmation does not assert pending when authoritative status may be confirmed',()=>{
- assert.match(script,/toast\('Turno registrado\. Revisá su estado actualizado en Mis turnos\.'/);
+ assert.match(script,/toast\(result\?\.appointment\?\.status==='confirmed'\?'Turno confirmado\.':'Turno registrado\. Revisá su estado actualizado en Mis turnos\.'/);
  assert.doesNotMatch(script,/toast\('Turno reservado; quedó pendiente de confirmación/);
 });
 

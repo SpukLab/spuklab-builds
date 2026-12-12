@@ -38,18 +38,18 @@ test('email verification return preserves chosen slot without leaking contact in
   const end=html.indexOf('function tenantBrandLogoUrl(x){',start);
   assert.ok(start>0&&end>start);
   const source=html.slice(start,end);
-  const factory=new Function('URL','location','slug','lang','data','chosen','$',
+  const factory=new Function('URL','location','slug','lang','data','chosen','$','localIntentId',
     source+'; return bookingRedirectUrl();');
   const fields={service:{value:'service-id'},resource:{value:'staff-id'},date:{value:'2026-12-01'}};
   const value=factory(URL,{origin:'https://example.org',pathname:'/cithela/reservar.html'},
-    'dentist','en',{tenant_id:'tenant-id'},'13:30',id=>fields[id]);
+    'dentist','en',{tenant_id:'tenant-id'},'13:30',id=>fields[id],'intent-test');
   const url=new URL(value);
   assert.equal(url.searchParams.get('lang'),'en');
   assert.equal(url.searchParams.get('c'),'dentist');
   assert.equal(url.searchParams.get('service'),'service-id');
   assert.equal(url.searchParams.get('resource'),'staff-id');
   assert.equal(url.searchParams.get('date'),'2026-12-01');
-  assert.equal(url.searchParams.get('time'),'13:30');
+  assert.equal(url.searchParams.get('time'),'13:30');assert.equal(url.searchParams.get('intent'),'intent-test');
   for(const secret of ['email','name','token','person'])assert.equal(url.searchParams.has(secret),false);
 });
 
@@ -147,7 +147,7 @@ test('professional agenda lets authorized owners choose default booking-page lan
   assert.match(html,/Idioma de la interfaz y reservas/);
   assert.match(html,/onchange="changeProfessionalBookingLanguage\(this\)"/);
   assert.match(html,/id="professional-booking-language-status"/);
-  assert.match(html,/publicBookingConfig,professionalBookingShare,(?:professionalPackages,)?savePersonTerm,signOut,bootstrap/);
+  assert.match(html,/publicBookingConfig,professionalBookingShare,(?:professionalPackages,)?bookingConfirmationPolicy,savePersonTerm,signOut,bootstrap/);
   assert.match(html,/id="professional-booking-language-settings" class="cithela-locale-quick" hidden/);
   assert.match(html,/const manageAllowed=active&&\['owner','admin'\]/);
   assert.match(html,/if\(manageAllowed&&s\.tenant\?\.id\)void loadProfessionalBookingLanguage/);
@@ -190,11 +190,11 @@ test('public booking stages expose catalog before identity and preserve navigati
  const end=html.indexOf('function i18n(){',start);
  assert.ok(start>0&&end>start);
  const els=Object.fromEntries(['booking-progress','step-service','step-date','step-contact','success','continue-time','service','resource','date-summary','slots'].map(id=>[id,{hidden:true,value:'',children:[],scrollIntoView(){}}]));
- const steps=Array.from({length:4},()=>({current:false,done:false,classList:{toggle(k,v){this.owner.done=v}},setAttribute(){this.current=true},removeAttribute(){this.current=false}}));
+ const steps=Array.from({length:2},()=>({current:false,done:false,classList:{toggle(k,v){this.owner.done=v}},setAttribute(){this.current=true},removeAttribute(){this.current=false}}));
  for(const step of steps)step.classList.owner=step;
  els['booking-progress'].children=steps;els.service.value='svc';els.resource.value='staff';
  els.slots.children=[{}];
- const flow=new Function('$','data',`let bookingStage=1,loading=false,chosen='',updates=0;function loadSlots(){}function updateContact(){updates++} `+html.slice(start,end)+`;return {showBookingStage,goToBookingStage,choose(){chosen='13:30'},busy(){loading=true},updates:()=>updates};`)(
+ const flow=new Function('$','data',`let bookingStage=1,loading=false,chosen='',updates=0,healthLoading=false,healthEnabled=false;function selectedHealthRate(){return null}function loadSlots(){}function updateContact(){updates++} `+html.slice(start,end)+`;return {showBookingStage,goToBookingStage,choose(){chosen='13:30'},busy(){loading=true},updates:()=>updates};`)(
   id=>els[id],{services:[{id:'svc',name:'Consulta'}],resources:[{id:'staff',name:'Profesional'}]});
  flow.showBookingStage(1);
  assert.equal(els['step-service'].hidden,false);assert.equal(els['step-contact'].hidden,true);
@@ -202,7 +202,7 @@ test('public booking stages expose catalog before identity and preserve navigati
  assert.equal(els['step-date'].hidden,false);assert.equal(els['date-summary'].textContent,'Consulta · Profesional');
  flow.goToBookingStage(3);assert.equal(els['step-contact'].hidden,true);
  flow.choose();flow.goToBookingStage(3);
- assert.equal(els['step-contact'].hidden,false);assert.equal(steps[2].current,true);assert.equal(steps[1].done,true);
+ assert.equal(els['step-contact'].hidden,false);assert.equal(steps[1].current,true);assert.equal(steps[0].done,true);
  flow.goToBookingStage(2);assert.equal(els['continue-time'].disabled,false);
  flow.goToBookingStage(3);flow.busy();flow.goToBookingStage(2);assert.equal(els['step-contact'].hidden,false);
  flow.showBookingStage(4);assert.equal(els.success.hidden,false);assert.equal(els['step-contact'].hidden,true);
@@ -230,7 +230,7 @@ test('Google sign-in is opt-in by live provider availability and preserves the v
  let googleAvailable=false,loading=false,session=null,chosen='10:00',bookingStage=3;
  const URL_SUPA='https://test.invalid',KEY_SUPA='publishable-test';
  const bookingRedirectUrl=()=> 'https://booking.example.invalid/reservar.html?c=sample&time=10%3A00';
- const t=x=>x;function updateContact(){}
+ const t=x=>x;function updateContact(){} function prepareIntent(){return true} function clearIntent(){}
  `+html.slice(start,end)+`;return {loadGoogleAvailability,signInGoogle,setStage(x){bookingStage=x},setSession(x){session=x}};`)(
  id=>els[id],async()=>{if(networkError)throw Error('offline');return {ok:true,json:async()=>({external:{google:enabled}})}},
  {auth},x=>{notice=x});
@@ -245,4 +245,36 @@ test('Google sign-in is opt-in by live provider availability and preserves the v
  networkError=true;await flow.loadGoogleAvailability();assert.equal(els['google-entry'].hidden,true);
  assert.match(html,/id="sign-in-google"/);assert.match(html,/email_confirmed_at/);
  assert.match(html,/if\(loading\|\|healthLoading\|\|!chosen\|\|!session\|\|!data\)return/);
+});
+
+
+test('server confirmation policy is manual by default and does not trust browser input',()=>{
+ const sql=read('booking-confirmation/REVIEW-CANDIDATE.sql');
+ assert.match(sql,/auto_confirm boolean not null default false/);
+ assert.match(sql,/m\.role in \('owner','admin'\) for share/);
+ assert.match(sql,/v_service\.deposit_amount_minor,0\)=0/);
+ assert.match(sql,/not coalesce\(cithela_private\.cithela_health_ready\(p_tenant_id\),false\)/);
+ assert.match(sql,/case when v_auto_confirm then 'confirmed' else 'pending' end/);
+ assert.match(sql,/v_existing\.response \|\| jsonb_build_object\('replayed',true\)/);
+ assert.ok(sql.indexOf('slot_unavailable')<sql.indexOf('v_auto_confirm:=coalesce'));
+});
+test('public success distinguishes confirmed from pending using the server response',()=>{
+ const html=read('reservar.html');
+ const start=html.indexOf('function renderBookingSuccess(){'),end=html.indexOf('function i18n(){',start);
+ const nodes={'success-heading':{},'success-text':{}};
+ const render=new Function('$','t','successStatus',html.slice(start,end)+';renderBookingSuccess();');
+ render(id=>nodes[id],x=>x,'confirmed');assert.equal(nodes['success-heading'].textContent,'confirmedHeading');assert.equal(nodes['success-text'].textContent,'confirmedBody');
+ render(id=>nodes[id],x=>x,'pending');assert.equal(nodes['success-heading'].textContent,'requestReceived');assert.equal(nodes['success-text'].textContent,'pending');
+ assert.match(html,/result\?\.appointment\?\.status==='confirmed'/);
+});
+test('professional booking policy and attention strip distinguish unread and pending and default to silent',()=>{
+ const html=read('index.html');
+ assert.match(html,/id="professional-booking-alert" hidden/);
+ assert.match(html,/aria-live="polite"/);
+ assert.match(html,/bookingAlertUnread\.add\(id\)/);
+ assert.match(html,/scope!==bookingAlertScope/);
+ assert.match(html,/a\.status==='pending'/);
+ assert.match(html,/localStorage\.getItem\('cithela-booking-sound:'\+scope\)==='1'/);
+ assert.match(html,/cithela_booking_confirmation_get/);
+ assert.match(html,/cithela_booking_confirmation_set/);
 });

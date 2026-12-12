@@ -81,9 +81,8 @@ async function testBooking(browser,health,authenticated=true){
  }else{
   assert.equal(await page.locator('#health-panel').isHidden(),true);
  }
- assert.equal(await page.locator('#step-date').isHidden(),true);
+ assert.equal(await page.locator('#step-date').isHidden(),false);
  assert.equal(await page.locator('#step-contact').isHidden(),true);
- await page.locator('#continue-service').click();
  await page.locator('#step-date').waitFor({state:'visible'});
  assert.equal(await page.locator('#continue-time').isDisabled(),true);
  await page.locator('#slots button').first().click();
@@ -114,9 +113,9 @@ async function testBooking(browser,health,authenticated=true){
   await page.locator('#send-email').click();
   await page.locator('#otp').fill('12345678');
   await page.locator('#verify-otp').click();
-  await page.locator('#verified-panel').waitFor({state:'visible'});
+  await page.locator('#success').waitFor({state:'visible'});
  }
- await page.locator('#book').click();
+ if(authenticated)await page.locator('#book').click();
  await page.locator('#success').waitFor({state:'visible'});
  const calls=await page.evaluate(()=>window.__calls);
  const made=calls.filter(x=>x.name.endsWith('booking_create'));

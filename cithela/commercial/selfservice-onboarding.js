@@ -12,10 +12,29 @@
  let testRegistration=false;
  const descriptions={capacity_reached:'Por ahora se completó el cupo de pruebas. Podés ingresar si ya tenés cuenta.',admissions_closed:'Las altas automáticas están cerradas por el momento.',captcha_rejected:'La comprobación de seguridad venció o no pudo verificarse. Intentá nuevamente.',captcha_unavailable:'No se pudo verificar la seguridad. Intentá nuevamente.',email_unverified:'Confirmá tu correo antes de continuar.',trial_already_used:'Esta cuenta ya utilizó una prueba. Ingresá a tu agenda para consultar la continuidad.',existing_invitation:'Ya tenés una invitación. Abrí el enlace recibido para continuar.',terms_required:'Las condiciones se actualizaron. Volvé a comprobar la disponibilidad y revisalas.',admission_unavailable:'No se pudo autorizar la prueba. Intentá más adelante.',server_unavailable:'El servicio no respondió. Intentá nuevamente.'};
  function message(text){$('status').textContent=text}
+ let profileUser=null;
+ function profileValues(){return {version:1,profession:$('profile-profession').value,team:$('profile-team').value,needs:[...$('profile-needs').querySelectorAll('input:checked')].map(x=>x.value)}}
+ function recommend(){
+  const p=profileValues(),future=p.needs.includes('automation')||p.needs.includes('messages');
+  $('profile-suggestion').textContent=!p.profession&&!p.team&&!p.needs.length?'':p.team==='institution'?'Podemos evaluar una configuración para tu institución.':future?'Empezá por la gestión de agenda. Registramos tu interés en futuras automatizaciones.':'Podés comenzar con una agenda y adaptarla a tu actividad.';
+ }
+ function restoreProfile(){
+  const id=session?.user?.id||null;if(profileUser===id)return;profileUser=id;
+  const p=session?.user?.user_metadata?.cithela_onboarding_profile||{};
+  $('profile-profession').value=p.profession||'';$('profile-team').value=p.team||'';
+  for(const x of $('profile-needs').querySelectorAll('input'))x.checked=Array.isArray(p.needs)&&p.needs.includes(x.value);
+  recommend();
+ }
+ $('commercial-profile').addEventListener('change',recommend);
+ async function saveProfile(){
+  const p=profileValues();if(!p.profession&&!p.team&&!p.needs.length)return;
+  const {error}=await client.auth.updateUser({data:{cithela_onboarding_profile:p}});
+  if(error)throw Error('No se pudo guardar la personalización. Reintentá o dejá las respuestas vacías para continuar.');
+ }
  function render(){
   const verified=!!session?.user?.email_confirmed_at;
   $('account-card').hidden=verified;$('connected').hidden=!verified;$('register').hidden=verified;
-  $('trial-terms').hidden=!!resumeCode;
+  $('trial-terms').hidden=!!resumeCode;$('commercial-profile').hidden=!!resumeCode;restoreProfile();
   $('connected-title').textContent=resumeCode==='workspace_exists'?'Tu agenda está disponible':resumeCode==='grant_ready'?'Tu prueba está autorizada':'2. Comenzar prueba';
   for(const [id,current] of [['progress-account',!verified],['progress-trial',verified]]){
    const step=$(id);if(current)step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');
@@ -115,6 +134,7 @@
   if(!$('accept-terms').checked)return message('Revisá y aceptá las condiciones de la prueba.');
   busy=true;render();message('Comprobando tu solicitud…');
   try{
+   await saveProfile();
    const captchaToken=await window.CithelaAuthCaptcha.token(available.sitekey,'cithela-admission');
    const data=await invoke('admit',{terms_version:available.terms_version,captchaToken});
    if(!['grant_ready','workspace_exists'].includes(data.code))throw Error('Respuesta no reconocida.');
