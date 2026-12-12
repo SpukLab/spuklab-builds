@@ -570,7 +570,7 @@ html{--toolbar-height:88px;}
   </div>
   <div class="toolbarRow">
   <div class="captureGroup" aria-label="Capture and resample">
-  <button id="btnRecTake" disabled title="Capturar take">REC TAKE</button>
+  <button id="btnRecTake" disabled title="Grabar interpretación completa">REC SET</button>
   <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
   </div>
   <span id="statusBar">En espera — tocá PLAY para empezar.</span>
@@ -764,7 +764,7 @@ html{--toolbar-height:88px;}
   </div>
 
   <div id="entityArea"><div id="deckCaptureBar"><span class="lbl">DECKS · CAPTURE MODE</span>  <button id="btnCaptureLast" disabled hidden title="Legacy capture">CAPTURE LAST</button>
-  <select id="resampleMode" aria-label="Resample mode"><option value="last">LAST 30s</option><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
+  <select id="resampleMode" aria-label="Snapshot or live capture mode"><option value="last">LAST 30s</option><optgroup label="SNAPSHOT · BPM"><option value="bar1">LAST 1 bar</option><option value="bar2">LAST 2 bars</option><option value="bar4">LAST 4 bars</option><option value="bar8">LAST 8 bars</option><option value="bar16">LAST 16 bars</option></optgroup><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
 <select id="captureSource" title="Capture source: Fields and Decks before shared master FX"><option>MIX</option><option>FIELDS</option><option>DECKS</option></select><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
     <div id="eRow0" class="eRow"></div>
     <div id="eRow1" class="eRow"></div>
@@ -2570,7 +2570,7 @@ function startTakePCM(){
     c.node.onaudioprocess=function(ev){
       if(c.failed){return;}
       var n=ev.inputBuffer.length;
-      if(c.frames+n>Math.min(c.sr*180,Math.floor(160*1024*1024/40))){c.failed=true;c.chunks=[];setStatus('REC TAKE — límite de memoria FAST; disponible render convencional');return;}
+      if(c.frames+n>Math.min(c.sr*180,Math.floor(160*1024*1024/40))){c.failed=true;c.chunks=[];setStatus('REC SET — límite de memoria FAST; disponible render convencional');return;}
       var block=[];for(var i=0;i<10;i++){block.push(new Float32Array(ev.inputBuffer.getChannelData(i)));}
       c.chunks.push(block);c.frames+=n;
     };
@@ -2618,7 +2618,7 @@ function startCaptureTake(){
   if(!captureEngine.replaying){startTakePCM();}
   var btn=document.getElementById('btnRecTake');
   if(btn){btn.classList.add('active');btn.textContent='STOP TAKE';}
-  setStatus('REC TAKE — FAST PCM float32 (memoria limitada)');
+  setStatus('REC SET — FAST PCM float32 (memoria limitada)');
 }
 
 function stopCaptureTake(){
@@ -2635,7 +2635,7 @@ function stopCaptureTake(){
   if(pcm){Object.defineProperty(take,'pcm',{value:pcm,writable:true,enumerable:false});}
   captureEngine.takes.push(take);
   var btn=document.getElementById('btnRecTake');
-  if(btn){btn.classList.remove('active');btn.textContent='REC TAKE';}
+  if(btn){btn.classList.remove('active');btn.textContent='REC SET';}
   buildTakesList();
   updateTakesButton();
   setStatus('Take '+take.id+' guardado — '+dur.toFixed(1)+'s, '+take.events.length+' eventos');
@@ -2704,7 +2704,7 @@ function buildTakesList(){
   if(!captureEngine.takes.length){
     var empty=document.createElement('div');
     empty.style.cssText='padding:12px;font-size:10px;color:rgba(255,255,255,.25);text-align:center;';
-    empty.textContent='sin takes — presiona REC TAKE';
+    empty.textContent='sin takes — presiona REC SET';
     list.appendChild(empty);return;
   }
   captureEngine.takes.forEach(function(take,i){
@@ -3484,7 +3484,7 @@ var resampleNoticeTimer=null,liveResample=null;
 function toggleResampleMode(){
   if(liveResample){finishLiveResample();return;}
   var mode=document.getElementById('resampleMode').value;
-  if(mode==='last'){resampleMixToQueue();return;}
+  if(mode==='last'||mode.indexOf('bar')===0){resampleMixToQueue(mode);return;}
   if(!audioCtx||captureEngine.replaying){return;}
   clearTimeout(resampleNoticeTimer);
   var sr=audioCtx.sampleRate,limit=mode==='live'?180:Number(mode);
@@ -3518,13 +3518,15 @@ function finishLiveResample(){
   c.blocks.forEach(function(x){l.set(x.l,off);r.set(x.r,off);off+=x.l.length;});
   enqueueResampleBuffer(b,c.source);
 }
-function resampleMixToQueue(){
+function resampleMixToQueue(mode){
   var source=captureSource(),q=sourceRings[source];
   if(captureEngine.replaying||!q||!q.count){setStatus('RESAMPLE: sin audio disponible');return;}
-  var n=q.l.length,start=(q.pos-q.count+n)%n;
-  var b=audioCtx.createBuffer(2,q.count,q.sr),l=b.getChannelData(0),r=b.getChannelData(1);
+  var frames=mode&&mode.indexOf('bar')===0?Math.round(Number(mode.slice(3))*4*60/state.bpm*q.sr):q.count;
+  if(frames>q.count){setStatus('SNAPSHOT: insufficient history for requested bars');var info=document.getElementById('deckCaptureInfo');if(info)info.textContent='Not enough history · choose fewer bars';return;}
+  var n=q.l.length,start=(q.pos-frames+n)%n;
+  var b=audioCtx.createBuffer(2,frames,q.sr),l=b.getChannelData(0),r=b.getChannelData(1);
   var peak=0;
-  for(var i=0;i<q.count;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));}
+  for(var i=0;i<frames;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));}
   enqueueResampleBuffer(b,source);
 }
 function enqueueResampleBuffer(b,source){
