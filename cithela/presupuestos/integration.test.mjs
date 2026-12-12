@@ -68,3 +68,11 @@ test("Services exposes the commercial catalog only after owner/admin and quote a
   const coverage=fs.readFileSync(new URL("../configurar-coberturas.html",import.meta.url),"utf8");
   assert.match(coverage,/state\.accounts\.some\(a=>a\.tenant_id===target\)/);
 });
+
+test("mobile quote navigation uses a common anchor and aligned professional actions",()=>{
+  assert.match(html,/id="quote-nav-anchor"/);
+  assert.match(ui,/anchor\.getBoundingClientRect\(\)\.top\+window\.scrollY/);
+  assert.doesNotMatch(ui,/querySelector\("\.quote-nav"\)\.scrollIntoView/);
+  assert.match(main,/cloud-profile-action-grid\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(main,/id="cloud-person-quote-action" class="mb teal"/);
+});
