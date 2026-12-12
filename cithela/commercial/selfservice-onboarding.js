@@ -9,7 +9,8 @@
  window.CithelaAuthCaptcha.wrap(client);
  let available=null,session=null,resumeCode=null,busy=false,googleAvailable=false;
  const testMode=new URLSearchParams(window.location.search).get('prueba')==='1';
- let testRegistration=false;
+ let testRegistration=false,checkSerial=0,resumeSerial=0,identityRevision=0;
+ const identity=()=>session?.user?.id||session?.user?.email||null;
  const descriptions={capacity_reached:'Por ahora se completó el cupo de pruebas. Podés ingresar si ya tenés cuenta.',admissions_closed:'Las altas automáticas están cerradas por el momento.',captcha_rejected:'La comprobación de seguridad venció o no pudo verificarse. Intentá nuevamente.',captcha_unavailable:'No se pudo verificar la seguridad. Intentá nuevamente.',email_unverified:'Confirmá tu correo antes de continuar.',trial_already_used:'Esta cuenta ya utilizó una prueba. Ingresá a tu agenda para consultar la continuidad.',existing_invitation:'Ya tenés una invitación. Abrí el enlace recibido para continuar.',terms_required:'Las condiciones se actualizaron. Volvé a comprobar la disponibilidad y revisalas.',admission_unavailable:'No se pudo autorizar la prueba. Intentá más adelante.',server_unavailable:'El servicio no respondió. Intentá nuevamente.'};
  function message(text){$('status').textContent=text}
  function render(){
@@ -46,29 +47,35 @@
   return data;
  }
  async function resume(){
+  const serial=++resumeSerial,revision=identityRevision,uid=identity();
   resumeCode=null;
   if(session?.user?.email_confirmed_at){
-   try{const out=await invoke('resume');if(['grant_ready','workspace_exists'].includes(out.code))resumeCode=out.code}catch{}
+   try{const out=await invoke('resume');if(serial===resumeSerial&&revision===identityRevision&&uid===identity()&&['grant_ready','workspace_exists'].includes(out.code))resumeCode=out.code}catch{}
   }
-  render();
+  if(serial===resumeSerial&&revision===identityRevision&&uid===identity())render();
  }
  async function check(){
-  available=null;$('availability').textContent='Comprobando disponibilidad…';render();
+  const serial=++checkSerial,revision=identityRevision,uid=identity();
+  const current=()=>serial===checkSerial&&revision===identityRevision&&uid===identity();
+  available=null;testRegistration=false;$('availability').textContent='Comprobando disponibilidad…';render();
   try{
    const res=await fetch(API+'/functions/v1/cithela-selfservice',{method:'POST',headers:{apikey:KEY,'content-type':'application/json'},body:JSON.stringify({action:'status',payload:{}}),signal:AbortSignal.timeout(8000)});
    const data=await res.json();
+   if(!current())return;
    if(res.ok&&data.ok&&data.code==='available'&&typeof data.terms_version==='string'&&typeof data.sitekey==='string'&&data.sitekey){available=data;$('availability').textContent='Hay cupo disponible. Se comprobará nuevamente al activar la prueba.'}
    else $('availability').textContent=descriptions[data.code]||'Las altas automáticas no están disponibles. Podés consultar por WhatsApp.';
-  }catch{$('availability').textContent='No pudimos comprobar disponibilidad. Podés reintentar o consultar por WhatsApp.'}
+  }catch{if(!current())return;$('availability').textContent='No pudimos comprobar disponibilidad. Podés reintentar o consultar por WhatsApp.'}
   if(!available&&session?.user?.email_confirmed_at){
-   try{const data=await invoke('test_status');if(data.code==='available'){available=data;$('availability').textContent='Prueba controlada autorizada para tu correo. Las altas públicas siguen cerradas.'}}catch{}
+   try{const data=await invoke('test_status');if(!current())return;if(data.code==='available'){available=data;$('availability').textContent='Prueba controlada autorizada para tu correo. Las altas públicas siguen cerradas.'}}catch{}
   }
   if(testMode&&!session){
-   const cfg=await window.CithelaAuthCaptcha.config();
-   testRegistration=cfg.required===true&&!!cfg.sitekey;
+   let cfg;try{cfg=await window.CithelaAuthCaptcha.config()}catch{}
+   if(!current())return;
+   testRegistration=cfg?.required===true&&!!cfg.sitekey;
    if(testRegistration)$('availability').textContent='Registro de prueba: usá solamente el correo autorizado en Administración. Crear una cuenta no concede acceso a una agenda.';
   }
-  await resume();render();
+  if(!current())return;
+  await resume();if(current())render();
  }
  $('google-login').addEventListener('click',async()=>{
   if(busy||!googleAvailable||session||(!available&&!testRegistration))return;
@@ -113,28 +120,33 @@
  $('activate').addEventListener('click',async()=>{
   if(busy||!available||!session?.user?.email_confirmed_at)return;
   if(!$('accept-terms').checked)return message('Revisá y aceptá las condiciones de la prueba.');
+  const uid=identity(),revision=identityRevision,offer=available;
+  const sameAccount=()=>revision===identityRevision&&uid===identity();
   busy=true;render();message('Comprobando tu solicitud…');
   try{
-   const captchaToken=await window.CithelaAuthCaptcha.token(available.sitekey,'cithela-admission');
-   const data=await invoke('admit',{terms_version:available.terms_version,captchaToken});
+   const captchaToken=await window.CithelaAuthCaptcha.token(offer.sitekey,'cithela-admission');
+   if(!sameAccount()||available!==offer||!$('accept-terms').checked)return;
+   const data=await invoke('admit',{terms_version:offer.terms_version,captchaToken});
+   if(!sameAccount())return;
    if(!['grant_ready','workspace_exists'].includes(data.code))throw Error('Respuesta no reconocida.');
    window.location.assign(BASE+(data.code==='grant_ready'?'?pilotTenant=1':''));
-  }catch(e){message(e.message||'No se pudo activar la prueba.');if(['capacity_reached','admissions_closed','terms_required'].includes(e.code))await check()}
+  }catch(e){if(!sameAccount())return;message(e.message||'No se pudo activar la prueba.');if(['capacity_reached','admissions_closed','terms_required'].includes(e.code))await check()}
   finally{busy=false;render()}
  });
  $('continue').addEventListener('click',()=>{if(resumeCode)window.location.assign(BASE+(resumeCode==='grant_ready'?'?pilotTenant=1':''))});
  $('switch').addEventListener('click',async()=>{
   const {error}=await client.auth.signOut({scope:'local'});if(error)return message('No se pudo cerrar la sesión. Intentá nuevamente.');
-  session=null;resumeCode=null;$('accept-terms').checked=false;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
+  identityRevision++;checkSerial++;resumeSerial++;session=null;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
  });
  $('retry').addEventListener('click',()=>{if(!busy){check();checkGoogle()}});
  client.auth.onAuthStateChange((_event,newSession)=>{
   const before=session?.user?.id||session?.user?.email||null;
   const after=newSession?.user?.id||newSession?.user?.email||null;
   session=newSession;
-  if(before!==after){resumeCode=null;available=null;$('accept-terms').checked=false;}
+  if(before!==after){identityRevision++;checkSerial++;resumeSerial++;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;}
   render();setTimeout(()=>before!==after?check():resume(),0);
  });
- client.auth.getSession().then(({data,error})=>{if(!error)session=data?.session||null;check();checkGoogle()});
+ const initialRevision=identityRevision;
+ client.auth.getSession().then(({data,error})=>{if(!error&&initialRevision===identityRevision)session=data?.session||null;check();checkGoogle()});
  render();
 })();
