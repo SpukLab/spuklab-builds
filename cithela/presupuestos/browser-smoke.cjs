@@ -146,10 +146,10 @@ async function main(){
       const tabs=await page.locator(".quote-nav").evaluate(nav=>{
         const bounds=nav.getBoundingClientRect();
         return [...nav.querySelectorAll(".quote-tab:not([hidden])")].map(button=>{
-          const rect=button.getBoundingClientRect(),range=document.createRange();
-          range.selectNodeContents(button);
-          const text=range.getBoundingClientRect();
-          return {label:button.textContent,fits:rect.left>=bounds.left-1&&rect.right<=bounds.right+1&&text.left>=rect.left-1&&text.right<=rect.right+1};
+          const rect=button.getBoundingClientRect(),label=button.querySelector("span");
+          const text=label.getBoundingClientRect();
+          return {label:button.textContent,buttonWidth:rect.width,textWidth:text.width,navWidth:bounds.width,
+            fits:rect.width>0&&text.width>0&&rect.left>=bounds.left-1&&rect.right<=bounds.right+1&&text.left>=rect.left-1&&text.right<=rect.right+1&&label.scrollWidth<=label.clientWidth+1};
         });
       });
       assert.equal(tabs.length,dentalEnabled?5:4);
