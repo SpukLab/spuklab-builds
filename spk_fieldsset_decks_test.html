@@ -539,6 +539,7 @@ html{--toolbar-height:88px;}
 #deckCaptureBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;padding:3px 6px;background:#171322;border:1px solid #514367;border-radius:5px}#deckCaptureBar [hidden]{display:none!important}#deckCaptureInfo{font-size:10px;color:#c5a0ff;flex:1}#deckCaptureBar button,#deckCaptureBar select{font-size:10px;min-height:26px}#deckRack .deckCard{align-self:start}#deckRack .deckCard.expanded{align-self:start}#entityArea{overflow-y:auto} 
 .fieldMode{font-size:9px;max-width:65px}.bLPlay{min-width:34px!important;width:auto!important}.matRow{flex-wrap:wrap}#entityArea .eRow{flex-shrink:0;min-height:240px}
 #entityArea.stackFields .eRow{display:contents}#entityArea.stackFields .entityCard{flex:none;min-height:250px}#entityArea .entityCard.fieldFolded{min-height:0!important;flex:none}#entityArea .entityCard.fieldFolded>.waveCanvas{height:42px!important;min-height:42px;flex:none}#entityArea .entityCard.fieldFolded>.rhyRow,#entityArea .entityCard.fieldFolded>.stepStrip,#entityArea .entityCard.fieldFolded>.cParams,#entityArea .entityCard.fieldFolded>.cfgRow,#entityArea .entityCard.fieldFolded>.behavRow{display:none!important}#entityArea .eRow:has(>.fieldFolded){flex:none;min-height:0;align-items:flex-start}#entityArea .eRow>.fieldFolded{flex:1}#entityArea .eRow:has(>.fieldFolded)>.entityCard:not(.fieldFolded){min-height:250px}.fieldFold{font-size:9px;padding:3px;margin-left:3px}#deckRack.compact .deckEdit{display:none!important}
+#perfDock{flex-shrink:0;background:#171322;border:1px solid #514367;border-radius:5px}#perfDock[hidden]{display:none}#perfDock #perfPanel{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}#perfDock #perfPanel h4{width:100%;margin:0}#perfDock .perfBlock{flex:1 1 150px;min-width:120px}
 </style>
 </head>
 <body>
@@ -764,7 +765,7 @@ html{--toolbar-height:88px;}
 
   <div id="entityArea"><div id="deckCaptureBar"><span class="lbl">DECKS · CAPTURE MODE</span>  <button id="btnCaptureLast" disabled hidden title="Legacy capture">CAPTURE LAST</button>
   <select id="resampleMode" aria-label="Resample mode"><option value="last">LAST 30s</option><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
-<span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div>
+<select id="captureSource" title="Capture source: Fields and Decks before shared master FX"><option>MIX</option><option>FIELDS</option><option>DECKS</option></select><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
     <div id="eRow0" class="eRow"></div>
     <div id="eRow1" class="eRow"></div>
   </div>
@@ -1384,17 +1385,19 @@ entities[3].rhy.mode='grid';entities[3].rhy.p1=Math.round((16-4)/(32-4)*100);
 function getEntity(id){var i=0;while(i<entities.length){if(entities[i].id===id){return entities[i];}i++;}return null;}
 
 // --- audio ---
+var fieldCaptureBus=null,deckCaptureBus=null,sourceRings={},liveCaptureContext=null;
 var audioCtx=null,masterMix=null,convolver=null,wetGain=null,limiter=null;
 var running=false,lookahead=.13,schedInterval=null,localSchedInterval=null;
 function initAudio(){
   if(audioCtx){return;}audioCtx=new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume();
   masterMix=audioCtx.createGain();masterMix.gain.value=.8;convolver=audioCtx.createConvolver();convolver.buffer=buildReverbIR(audioCtx);wetGain=audioCtx.createGain();wetGain.gain.value=.15;limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-3;limiter.knee.value=0;limiter.ratio.value=20;limiter.attack.value=.001;limiter.release.value=.12;
   glbFilter=audioCtx.createBiquadFilter();glbFilter.type='lowpass';glbFilter.frequency.value=20000;glbFilter.Q.value=.5;glbDelay=audioCtx.createDelay(5.0);glbDelay.delayTime.value=.375;glbDelayFB=audioCtx.createGain();glbDelayFB.gain.value=.35;glbDelayWet=audioCtx.createGain();glbDelayWet.gain.value=0;masterMix.connect(glbFilter);glbFilter.connect(limiter);masterMix.connect(convolver);convolver.connect(wetGain);wetGain.connect(limiter);masterMix.connect(glbDelay);glbDelay.connect(glbDelayFB);glbDelayFB.connect(glbDelay);glbDelay.connect(glbDelayWet);glbDelayWet.connect(limiter);masterGain=audioCtx.createGain();masterGain.gain.value=1;limiter.connect(masterGain);masterGain.connect(audioCtx.destination);
+  liveCaptureContext=audioCtx;fieldCaptureBus=audioCtx.createGain();deckCaptureBus=audioCtx.createGain();
   var i=0;while(i<entities.length){buildEntityGraph(entities[i]);i++;}buildDefaultBuffers();
   initCaptureLast();
 }
 function makeDriveCurve(amount){var n=512,curve=new Float32Array(n);var k=amount<.01?0.001:amount*8;for(var i=0;i<n;i++){var x=(i*2/(n-1))-1;curve[i]=amount<.01?x:Math.tanh(x*k)/Math.tanh(k);}return curve;}
-function buildEntityGraph(entity){entity.filterNode=audioCtx.createBiquadFilter();entity.filterNode.type='lowpass';entity.filterNode.frequency.value=filterNormToHz(entity.filterNorm);entity.filterNode.Q.value=.8;entity.dnaFilter=audioCtx.createBiquadFilter();entity.dnaFilter.type='lowpass';entity.dnaFilter.frequency.value=20000;entity.dnaFilter.Q.value=0.5;entity.driveNode=audioCtx.createWaveShaper();entity.driveNode.curve=makeDriveCurveForModel(entity.drive||0,entity.driveModel||'soft');entity.driveNode.oversample='2x';entity.panNode=audioCtx.createStereoPanner();entity.panNode.pan.value=0;entity.gainNode=audioCtx.createGain();entity.gainNode.gain.value=entity.level;entity.spaceIn=audioCtx.createGain();entity.spaceIn.gain.value=1;entity.spacePanA=audioCtx.createStereoPanner();entity.spacePanA.pan.value=entity.pan;entity.spacePanB=audioCtx.createStereoPanner();entity.spacePanB.pan.value=0;entity.spaceDelayA=audioCtx.createDelay(0.05);entity.spaceDelayA.delayTime.value=0;entity.spaceDelayB=audioCtx.createDelay(0.05);entity.spaceDelayB.delayTime.value=0;entity.spaceGainA=audioCtx.createGain();entity.spaceGainA.gain.value=1;entity.spaceGainB=audioCtx.createGain();entity.spaceGainB.gain.value=0;entity.filterNode.connect(entity.dnaFilter);entity.dnaFilter.connect(entity.driveNode);entity.driveNode.connect(entity.panNode);entity.panNode.connect(entity.spaceIn);entity.spaceIn.connect(entity.spaceDelayA);entity.spaceDelayA.connect(entity.spacePanA);entity.spacePanA.connect(entity.spaceGainA);entity.spaceGainA.connect(entity.gainNode);entity.spaceIn.connect(entity.spaceDelayB);entity.spaceDelayB.connect(entity.spacePanB);entity.spacePanB.connect(entity.spaceGainB);entity.spaceGainB.connect(entity.gainNode);entity.gainNode.connect(masterMix);applySpaceMode(entity);entity.reverbSend=audioCtx.createGain();entity.reverbSend.gain.value=entity.reverbSendLevel||0;entity.gainNode.connect(entity.reverbSend);entity.reverbSend.connect(convolver);entity.delaySend=audioCtx.createGain();entity.delaySend.gain.value=entity.delaySendLevel||0;entity.gainNode.connect(entity.delaySend);if(glbDelay){entity.delaySend.connect(glbDelay);}}
+function buildEntityGraph(entity){entity.filterNode=audioCtx.createBiquadFilter();entity.filterNode.type='lowpass';entity.filterNode.frequency.value=filterNormToHz(entity.filterNorm);entity.filterNode.Q.value=.8;entity.dnaFilter=audioCtx.createBiquadFilter();entity.dnaFilter.type='lowpass';entity.dnaFilter.frequency.value=20000;entity.dnaFilter.Q.value=0.5;entity.driveNode=audioCtx.createWaveShaper();entity.driveNode.curve=makeDriveCurveForModel(entity.drive||0,entity.driveModel||'soft');entity.driveNode.oversample='2x';entity.panNode=audioCtx.createStereoPanner();entity.panNode.pan.value=0;entity.gainNode=audioCtx.createGain();entity.gainNode.gain.value=entity.level;entity.spaceIn=audioCtx.createGain();entity.spaceIn.gain.value=1;entity.spacePanA=audioCtx.createStereoPanner();entity.spacePanA.pan.value=entity.pan;entity.spacePanB=audioCtx.createStereoPanner();entity.spacePanB.pan.value=0;entity.spaceDelayA=audioCtx.createDelay(0.05);entity.spaceDelayA.delayTime.value=0;entity.spaceDelayB=audioCtx.createDelay(0.05);entity.spaceDelayB.delayTime.value=0;entity.spaceGainA=audioCtx.createGain();entity.spaceGainA.gain.value=1;entity.spaceGainB=audioCtx.createGain();entity.spaceGainB.gain.value=0;entity.filterNode.connect(entity.dnaFilter);entity.dnaFilter.connect(entity.driveNode);entity.driveNode.connect(entity.panNode);entity.panNode.connect(entity.spaceIn);entity.spaceIn.connect(entity.spaceDelayA);entity.spaceDelayA.connect(entity.spacePanA);entity.spacePanA.connect(entity.spaceGainA);entity.spaceGainA.connect(entity.gainNode);entity.spaceIn.connect(entity.spaceDelayB);entity.spaceDelayB.connect(entity.spacePanB);entity.spacePanB.connect(entity.spaceGainB);entity.spaceGainB.connect(entity.gainNode);entity.gainNode.connect(masterMix);if(audioCtx===liveCaptureContext&&fieldCaptureBus)entity.gainNode.connect(fieldCaptureBus);applySpaceMode(entity);entity.reverbSend=audioCtx.createGain();entity.reverbSend.gain.value=entity.reverbSendLevel||0;entity.gainNode.connect(entity.reverbSend);entity.reverbSend.connect(convolver);entity.delaySend=audioCtx.createGain();entity.delaySend.gain.value=entity.delaySendLevel||0;entity.gainNode.connect(entity.delaySend);if(glbDelay){entity.delaySend.connect(glbDelay);}}
 function buildReverbIR(ctx){var sr=ctx.sampleRate,dur=2.5,len=Math.floor(sr*dur);var ir=ctx.createBuffer(2,len,sr);var i=0;while(i<2){var ch=ir.getChannelData(i),j=0;while(j<len){var t=j/sr;ch[j]=(Math.random()*2-1)*Math.exp(-t*3.5);j++;}i++;}return ir;}
 function buildSimpleSynth(ctx,freq,mod,dur){var sr=ctx.sampleRate,len=Math.floor(sr*dur);var buf=ctx.createBuffer(1,len,sr),d=buf.getChannelData(0);var ph=0,mPh=0,i=0;while(i<len){var t=i/sr,en=Math.min(1,t*2)*Math.min(1,(dur-t)*1.5)*.65;mPh+=2*Math.PI*(freq*mod)/sr;ph+=2*Math.PI*freq/sr;d[i]=Math.sin(ph+Math.sin(mPh)*1.5)*en;i++;}return buf;}
 var synthDefs=[{f:300,m:2.1,d:5.0,n:'sintetico voz'},{f:600,m:3.5,d:4.0,n:'sintetico overtone'},{f:80,m:1.3,d:6.0,n:'sintetico sub'},{f:450,m:1.7,d:3.5,n:'sintetico pulse'}];
@@ -2354,7 +2357,7 @@ function deckFieldGain(){return deckMode==='blend'&&decks.some(function(d){retur
 function deckMix(){if(!audioCtx)return;decks.forEach(function(d){if(d.gain)d.gain.gain.setTargetAtTime(d.level*Math.sin(deckFusion*Math.PI/2),audioCtx.currentTime,.05);});refreshAllGains();}
 function deckStop(d){if(d.src){var src=d.src,g=d.gain,f=d.filter;d.src=null;try{g.gain.setTargetAtTime(0,audioCtx.currentTime,.015);src.stop(audioCtx.currentTime+.08);}catch(e){}src.onended=function(){src.disconnect();g.disconnect();f.disconnect();};}d.playing=false;deckMix();deckStatus(d);}
 function deckStatus(d){var el=document.getElementById('deckStatus'+d.i);if(!el)return;var status=d.playing?(audioCtx.currentTime<d.startAt?'QUEUED':'PLAYING'):d.buffer?'READY':'EMPTY';el.textContent=status;el.style.color=status==='PLAYING'?'#64e9a6':status==='QUEUED'?'#ffcf70':'#aaa';var card=el.closest('.deckCard');card.classList.toggle('deckPlaying',status==='PLAYING');card.classList.toggle('deckQueued',status==='QUEUED');card.querySelector('[data-act=play]').classList.toggle('active',d.playing);}
-function deckPlay(d){if(!d.buffer)return;if(!audioCtx)initAudio();audioCtx.resume();deckStop(d);var b=d.buffer;if(d.reverse){b=audioCtx.createBuffer(b.numberOfChannels,b.length,b.sampleRate);for(var c=0;c<b.numberOfChannels;c++){var a=d.buffer.getChannelData(c),z=b.getChannelData(c);for(var j=0;j<a.length;j++)z[j]=a[a.length-1-j];}}var src=audioCtx.createBufferSource(),g=audioCtx.createGain(),f=audioCtx.createBiquadFilter();f.type='lowpass';f.frequency.value=d.cutoff||20000;src.buffer=b;src.playbackRate.value=d.rate;var lo=(d.reverse?1-d.hi:d.lo)*b.duration,hi=(d.reverse?1-d.lo:d.hi)*b.duration;src.loop=d.loop;src.loopStart=lo;src.loopEnd=hi;src.connect(f);f.connect(g);g.connect(masterMix);g.gain.value=0;var now=audioCtx.currentTime+.03;if(d.mode==='sync'){var q=60/state.bpm*d.quant,base=deckClock||now;now=base+Math.max(0,Math.ceil((now-base)/q))*q;}d.src=src;d.gain=g;d.filter=f;d.playing=true;d.startAt=now;d.headAt=now;d.headOffset=lo;d.headRate=d.rate;d.headLo=lo;d.headHi=hi;d.headReverse=d.reverse;d.headLoop=d.loop;src.onended=function(){if(d.src===src){d.src=null;d.playing=false;deckMix();deckStatus(d);}src.disconnect();g.disconnect();f.disconnect();};if(d.loop)src.start(now,lo);else src.start(now,lo,hi-lo);deckMix();deckStatus(d);}
+function deckPlay(d){if(!d.buffer)return;if(!audioCtx)initAudio();audioCtx.resume();deckStop(d);var b=d.buffer;if(d.reverse){b=audioCtx.createBuffer(b.numberOfChannels,b.length,b.sampleRate);for(var c=0;c<b.numberOfChannels;c++){var a=d.buffer.getChannelData(c),z=b.getChannelData(c);for(var j=0;j<a.length;j++)z[j]=a[a.length-1-j];}}var src=audioCtx.createBufferSource(),g=audioCtx.createGain(),f=audioCtx.createBiquadFilter();f.type='lowpass';f.frequency.value=d.cutoff||20000;src.buffer=b;src.playbackRate.value=d.rate;var lo=(d.reverse?1-d.hi:d.lo)*b.duration,hi=(d.reverse?1-d.lo:d.hi)*b.duration;src.loop=d.loop;src.loopStart=lo;src.loopEnd=hi;src.connect(f);f.connect(g);g.connect(masterMix);if(deckCaptureBus&&audioCtx===liveCaptureContext)g.connect(deckCaptureBus);g.gain.value=0;var now=audioCtx.currentTime+.03;if(d.mode==='sync'){var q=60/state.bpm*d.quant,base=deckClock||now;now=base+Math.max(0,Math.ceil((now-base)/q))*q;}d.src=src;d.gain=g;d.filter=f;d.playing=true;d.startAt=now;d.headAt=now;d.headOffset=lo;d.headRate=d.rate;d.headLo=lo;d.headHi=hi;d.headReverse=d.reverse;d.headLoop=d.loop;src.onended=function(){if(d.src===src){d.src=null;d.playing=false;deckMix();deckStatus(d);}src.disconnect();g.disconnect();f.disconnect();};if(d.loop)src.start(now,lo);else src.start(now,lo,hi-lo);deckMix();deckStatus(d);}
 function deckGlobal(on){decks.forEach(function(d){if(d.mode==='global'){if(on)deckPlay(d);else deckStop(d);}});}
 function deckLoad(d,b,name){if(!b){setStatus('Material unavailable');return false;}if(d.playing){setStatus('STOP deck before loading');return false;}d.buffer=b;d.name=name;d.lo=0;d.hi=1;var cv=document.getElementById('deckWave'+d.i);if(cv){var card=cv.closest('.deckCard');card.querySelector('[data-key=lo]').value=0;card.querySelector('[data-key=hi]').value=1;}deckDraw(d);deckStatus(d);return true;}
 function deckAutoLoad(b,name){var d=decks[deckCaptureTarget],info=document.getElementById('deckCaptureInfo');if(deckLoad(d,b,name)){var msg='DECK '+(d.i?'B':'A')+' · READY · '+b.duration.toFixed(1)+'s';setStatus(msg);if(info)info.textContent=msg;deckCaptureTarget=1-deckCaptureTarget;}else{setStatus('Deck busy — capture saved in QUEUE');if(info)info.textContent='Deck busy · saved in QUEUE';}}
@@ -3452,6 +3455,9 @@ function encodeWAV(lData,rData,sampleRate){
 }
 // Retrospective master audio: bounded stereo ring, no replay or random regeneration.
 var captureLastAudio=null;
+function togglePerfDock(){var dock=document.getElementById("perfDock"),panel=document.getElementById("perfPanel"),left=document.getElementById("leftPanel"),btn=document.getElementById("perfDockToggle");if(panel.parentNode===left){dock.appendChild(panel);dock.hidden=false;left.style.display="none";btn.textContent="SIDEBAR";}else{left.insertBefore(panel,left.firstChild);left.style.display="";dock.hidden=true;btn.textContent="PERFORMANCE";}}
+function captureSource(){var el=document.getElementById('captureSource');return el?el.value:'MIX';}
+function initSourceRing(name,bus){var sr=audioCtx.sampleRate,n=Math.ceil(sr*30),ring={l:new Float32Array(n),r:new Float32Array(n),pos:0,count:0,sr:sr};var node=audioCtx.createScriptProcessor(4096,2,2),sink=audioCtx.createGain();sink.gain.value=0;node.onaudioprocess=function(ev){if(captureEngine.replaying)return;var l=ev.inputBuffer.getChannelData(0),r=ev.inputBuffer.getChannelData(1);for(var i=0;i<l.length;i++){ring.l[ring.pos]=l[i];ring.r[ring.pos]=r[i];ring.pos=(ring.pos+1)%n;}ring.count=Math.min(n,ring.count+l.length);if(liveResample&&liveResample.source===name)collectLiveResample(l,r);};bus.connect(node);node.connect(sink);sink.connect(audioCtx.destination);ring.node=node;ring.sink=sink;sourceRings[name]=ring;}
 function initCaptureLast(){
   var btn=document.getElementById('btnCaptureLast');
   if(!btn||!audioCtx||!limiter||captureLastAudio){return;}
@@ -3465,10 +3471,11 @@ function initCaptureLast(){
       var l=ev.inputBuffer.getChannelData(0),r=ev.inputBuffer.getChannelData(1);
       for(var i=0;i<l.length;i++){ring.l[ring.pos]=l[i];ring.r[ring.pos]=r[i];ring.pos=(ring.pos+1)%n;}
       ring.count=Math.min(n,ring.count+l.length);
-      collectLiveResample(l,r);
+      if(liveResample&&liveResample.source==="MIX")collectLiveResample(l,r);
     };
     masterGain.connect(node);node.connect(sink);sink.connect(audioCtx.destination);
-    ring.node=node;ring.sink=sink;captureLastAudio=ring;
+    ring.node=node;ring.sink=sink;captureLastAudio=ring;sourceRings.MIX=ring;
+    initSourceRing("FIELDS",fieldCaptureBus);initSourceRing("DECKS",deckCaptureBus);
     btn.disabled=false;btn.addEventListener('click',function(){resampleMixToQueue();});
     var rb=document.getElementById('btnResampleMix');if(rb){rb.disabled=false;rb.addEventListener('click',toggleResampleMode);}
   }catch(ex){setStatus('CAPTURE LAST no disponible: '+ex.message);}
@@ -3481,7 +3488,7 @@ function toggleResampleMode(){
   if(!audioCtx||captureEngine.replaying){return;}
   clearTimeout(resampleNoticeTimer);
   var sr=audioCtx.sampleRate,limit=mode==='live'?180:Number(mode);
-  liveResample={blocks:[],frames:0,max:Math.floor(sr*limit),sr:sr,timed:mode!=='live'};
+  liveResample={blocks:[],frames:0,max:Math.floor(sr*limit),sr:sr,timed:mode!=='live',source:captureSource()};document.getElementById('captureSource').disabled=true;
   document.getElementById('resampleMode').disabled=true;
   updateLiveResampleClock();
 }
@@ -3504,27 +3511,27 @@ function collectLiveResample(l,r){
 function finishLiveResample(){
   var c=liveResample;liveResample=null;
   var btn=document.getElementById('btnResampleMix');btn.style.color='';btn.textContent='RESAMPLE';
-  document.getElementById('resampleMode').disabled=false;
+  document.getElementById('resampleMode').disabled=false;document.getElementById('captureSource').disabled=false;
   document.querySelectorAll('#deckRack [data-act=target]').forEach(function(el){el.textContent='CAPTURE';el.disabled=false;});
   if(!c||!c.frames){return;}
   var b=audioCtx.createBuffer(2,c.frames,c.sr),l=b.getChannelData(0),r=b.getChannelData(1),off=0;
   c.blocks.forEach(function(x){l.set(x.l,off);r.set(x.r,off);off+=x.l.length;});
-  enqueueResampleBuffer(b);
+  enqueueResampleBuffer(b,c.source);
 }
 function resampleMixToQueue(){
-  var q=captureLastAudio;
+  var source=captureSource(),q=sourceRings[source];
   if(captureEngine.replaying||!q||!q.count){setStatus('RESAMPLE: sin audio disponible');return;}
   var n=q.l.length,start=(q.pos-q.count+n)%n;
   var b=audioCtx.createBuffer(2,q.count,q.sr),l=b.getChannelData(0),r=b.getChannelData(1);
   var peak=0;
   for(var i=0;i<q.count;i++){var j=(start+i)%n;l[i]=q.l[j];r[i]=q.r[j];peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));}
-  enqueueResampleBuffer(b);
+  enqueueResampleBuffer(b,source);
 }
-function enqueueResampleBuffer(b){
+function enqueueResampleBuffer(b,source){
   var peak=0;for(var ch=0;ch<2;ch++){var data=b.getChannelData(ch);for(var i=0;i<data.length;i++){peak=Math.max(peak,Math.abs(data[i]));}}
   if(peak<0.00001){setStatus('RESAMPLE: captura silenciosa');return;}
-  var name='MIX '+new Date().toISOString().slice(11,19);
-  var id=poolAdd(b,{name:name,source:'capture',meta:{createdFrom:'resample-mix',timestamp:new Date().toISOString()}});
+  var name=(source||'MIX')+' '+new Date().toISOString().slice(11,19);
+  var id=poolAdd(b,{name:name,source:'capture',meta:{createdFrom:'resample',captureSource:source||'MIX',timestamp:new Date().toISOString()}});
   audioQueue.items.push({audioId:id,buffer:b,name:name,duration:b.duration});
   if(audioQueue.items.length===1){audioQueue.pos=0;}
   buildQueueList();markSessionDirty({immediate:true});
