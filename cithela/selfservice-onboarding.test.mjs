@@ -106,3 +106,5 @@ test('account change clears continuation from the previous identity synchronousl
  assert.equal(p.locations.length,0);
  await flush();
 });
+
+test('password mismatch is visible next to fields without sending signup',async()=>{const p=await panel();p.n('email').value='qa@invalid.example';p.n('password').value='fixture-password';p.n('confirm').value='different-password';await p.n('register').events.submit({preventDefault(){}});assert.match(p.n('account-status').textContent,/deben coincidir/);assert.ok(!p.calls.some(c=>c[0]==='signup'));});
