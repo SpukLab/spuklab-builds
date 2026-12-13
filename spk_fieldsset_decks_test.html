@@ -765,7 +765,7 @@ html{--toolbar-height:88px;}
 
   <div id="entityArea"><div id="deckCaptureBar"><span class="lbl">DECKS · CAPTURE MODE</span>  <button id="btnCaptureLast" disabled hidden title="Legacy capture">CAPTURE LAST</button>
   <select id="resampleMode" aria-label="Snapshot or live capture mode"><option value="last">LAST 30s</option><optgroup label="FUTURE · experimental dry"><option value="future1">FUTURE 1 bars</option><option value="future2">FUTURE 2 bars</option><option value="future4">FUTURE 4 bars</option><option value="future8">FUTURE 8 bars</option><option value="future16">FUTURE 16 bars</option><option value="future32">FUTURE 32 bars</option></optgroup><optgroup label="SNAPSHOT · BPM"><option value="bar1">LAST 1 bar</option><option value="bar2">LAST 2 bars</option><option value="bar4">LAST 4 bars</option><option value="bar8">LAST 8 bars</option><option value="bar16">LAST 16 bars</option></optgroup><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
-<select id="recaptureFade" title="Recapture crossfade duration"><option value=".25">FADE .25s</option><option value="1" selected>FADE 1s</option><option value="2">FADE 2s</option><option value="4">FADE 4s</option></select><select id="captureSource" title="Capture source: Fields and Decks before shared master FX"><option>MIX</option><option>FIELDS</option><option>DECKS</option></select><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
+<label title="Future: render level, filter, pan and continuous pitch automation"><input type="checkbox" id="futureEvolution" checked>EVO</label><select id="captureCombine" title="Replace or layer capture over the existing deck"><option value="replace">REPLACE</option><option value="overdub">OVERDUB</option></select><select id="recaptureFade" title="Recapture crossfade duration"><option value=".25">FADE .25s</option><option value="1" selected>FADE 1s</option><option value="2">FADE 2s</option><option value="4">FADE 4s</option></select><select id="captureSource" title="Capture source: Fields and Decks before shared master FX"><option>MIX</option><option>FIELDS</option><option>DECKS</option></select><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
     <div id="eRow0" class="eRow"></div>
     <div id="eRow1" class="eRow"></div>
   </div>
@@ -3309,7 +3309,7 @@ async function fastDryExport(take){
 async function futureCapture(bars){
  if(_fastDryBusy||captureEngine.replaying||liveResample)return;
  if(!audioCtx)initAudio();if(!audioCtx)return;
- var target=deckCaptureTarget,scene=captureScene(),duration=bars*4*60/state.bpm;
+ var target=deckCaptureTarget,scene=captureScene(),evolve=document.getElementById('futureEvolution').checked,duration=bars*4*60/state.bpm;
  if(duration>120){setStatus('FUTURE · maximum 120s');return;}
  var active=scene.entities.filter(function(e){return !e.mute&&materialPool[e.materialId]&&materialPool[e.materialId].buffer;});
  if(!active.length){setStatus('FUTURE · no loaded Fields');return;}
@@ -3346,9 +3346,11 @@ async function futureCapture(bars){
         e.nextTime=.05+i*.02;buildSegmentsForEntity(e);
         if(!e.mute&&isContinuousView(e.view)){startContinuousView(e);}
         if(e.srcNode){e.srcNode.stop(take.duration);}
+        e.gainNode.gain.cancelScheduledValues(0);e.gainNode.gain.setValueAtTime(e.mute?0:e.level*activityMultiplier(e),0);
       });
       for(var t=0;t<take.duration;t+=.025){
         _fastDryTime=t;
+        if(evolve){tickAutomation();tickSpace(t);entities.forEach(function(e){if(e.mute)return;e.gainNode.gain.setTargetAtTime(effLevel(e)*activityMultiplier(e),t,.06);e.filterNode.frequency.setTargetAtTime(filterNormToHz(effFilterNorm(e)),t,.06);e.spacePanA.pan.setTargetAtTime(effPan(e),t,.06);if(e.srcNode)e.srcNode.playbackRate.setTargetAtTime(note2rate(effPitch(e)),t,.06);});}
         var until=Math.min(t+lookahead,take.duration);
         entities.forEach(function(e){if(e.mute){return;}if(e.rhy.mode!=='none'){tickRhythm(e,until);}else if(e.view==='grain'){tickGrain(e,until);}else if(e.view==='drift'){tickDrift(e,until);}else if(e.view==='slice'){tickSlice(e,until);}});
       }
@@ -3359,7 +3361,7 @@ async function futureCapture(bars){
     var out=await ctx.startRendering();
 
  if(deckCaptureTarget!==target)deckCaptureTarget=target;
- var liveOut=audioCtx.createBuffer(out.numberOfChannels,out.length,out.sampleRate);for(var c=0;c<out.numberOfChannels;c++)liveOut.getChannelData(c).set(out.getChannelData(c));enqueueResampleBuffer(liveOut,'FUTURE '+bars+' bars');
+ var liveOut=audioCtx.createBuffer(out.numberOfChannels,out.length,out.sampleRate);for(var c=0;c<out.numberOfChannels;c++)liveOut.getChannelData(c).set(out.getChannelData(c));enqueueResampleBuffer(liveOut,'FUTURE '+bars+' bars'+(evolve?' EVO':''));
  setStatus('FUTURE · '+duration.toFixed(1)+'s rendered in '+((performance.now()-started)/1000).toFixed(1)+'s · experimental dry');
  }catch(ex){setStatus('FUTURE error: '+ex.message);if(info)info.textContent='FUTURE error: '+ex.message;}
  finally{_fastDryBusy=false;document.querySelectorAll('#deckRack [data-act=target]').forEach(function(el){el.disabled=false;});}
@@ -3610,6 +3612,9 @@ function resampleMixToQueue(mode){
   enqueueResampleBuffer(b,source);
 }
 function enqueueResampleBuffer(b,source){
+  var d=decks[deckCaptureTarget],combine=document.getElementById('captureCombine');
+  if(combine&&combine.value==='overdub'&&d.buffer){var old=d.buffer;if(Math.abs(old.duration-b.duration)>.02||old.sampleRate!==b.sampleRate){setStatus('OVERDUB requires matching capture duration and sample rate');}else{var mixed=audioCtx.createBuffer(2,b.length,b.sampleRate);for(var c=0;c<2;c++){var x=old.getChannelData(Math.min(c,old.numberOfChannels-1)),y=b.getChannelData(c),z=mixed.getChannelData(c);for(var k=0;k<z.length;k++)z[k]=.5*((x[k]||0)+y[k]);}b=mixed;source='OVERDUB '+source;}}
+
   var peak=0;for(var ch=0;ch<2;ch++){var data=b.getChannelData(ch);for(var i=0;i<data.length;i++){peak=Math.max(peak,Math.abs(data[i]));}}
   if(peak<0.00001){setStatus('RESAMPLE: captura silenciosa');return;}
   var name=(source||'MIX')+' '+new Date().toISOString().slice(11,19);
@@ -3617,7 +3622,7 @@ function enqueueResampleBuffer(b,source){
   audioQueue.items.push({audioId:id,buffer:b,name:name,duration:b.duration});
   if(audioQueue.items.length===1){audioQueue.pos=0;}
   buildQueueList();markSessionDirty({immediate:true});
-  deckAutoLoad(b,name);
+  if(!(combine&&combine.value==='overdub'&&d.buffer&&source.indexOf('OVERDUB ')!==0))deckAutoLoad(b,name);else setStatus('OVERDUB: duration mismatch · new capture saved in QUEUE');
   var btn=document.getElementById('btnResampleMix'),notice=document.getElementById('resampleNotice');
   if(btn){btn.classList.add('resampleOK');btn.textContent='ADDED ✓';}
   if(notice){notice.textContent='RESAMPLE → QUEUE ('+audioQueue.items.length+') · '+b.duration.toFixed(1)+'s';notice.style.display='block';}
@@ -4352,9 +4357,9 @@ function applySpaceMode(entity){
     entity.spaceDelayB.delayTime.setTargetAtTime(0.031,t,.05);
   }
 }
-function tickSpace(){
+function tickSpace(at){
   if(!audioCtx){return;}
-  var t=audioCtx.currentTime,i=0;
+  var t=typeof at==="number"?at:audioCtx.currentTime,i=0;
   while(i<entities.length){
     var e=entities[i];
     if(e.space&&e.space!=='off'&&e.spacePanA){
