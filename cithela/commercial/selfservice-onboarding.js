@@ -88,13 +88,14 @@
  $('register').addEventListener('submit',async event=>{
   event.preventDefault();if(busy||(!available&&!testRegistration))return;
   const email=$('email').value.trim().toLowerCase(),password=$('password').value;
-  if(password.length<8||password!==$('confirm').value)return message('Las contraseñas deben coincidir y tener al menos 8 caracteres.');
+  $('account-status').textContent='';
+  if(password.length<8||password!==$('confirm').value){message('');$('account-status').textContent='Las contraseñas deben coincidir y tener al menos 8 caracteres.';return;}
   busy=true;render();message('Preparando el correo de confirmación…');
   try{
    const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:BASE+'alta-autoservicio.html'}});
    if(error)throw error;
    session=data?.session||null;
-   message(session?'Revisando tu cuenta…':'Revisá tu correo y abrí el enlace de confirmación. Después volvé aquí e ingresá si hace falta. No solicites varios correos seguidos.');
+   message(session?'Revisando tu cuenta…':'Revisá tu correo y abrí el enlace de confirmación. Si ya tenías una cuenta verificada, ingresá con tu contraseña habitual. No solicites varios correos seguidos.');
    $('password').value='';$('confirm').value='';await resume();
   }catch(e){message(e.code==='over_email_send_rate_limit'?'Se alcanzó el límite de correos. Esperá antes de volver a intentar.':e.message||'No se pudo crear la cuenta.')}
   finally{busy=false;render()}
@@ -109,6 +110,7 @@
   finally{busy=false;$('email-code').value='';render()}
  });
  $('login').addEventListener('click',async()=>{
+  $('account-status').textContent='';
   if(busy)return;busy=true;render();message('Ingresando…');
   try{
    const {data,error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
