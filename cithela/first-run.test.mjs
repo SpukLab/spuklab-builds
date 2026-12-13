@@ -16,6 +16,7 @@ function harness(cloud=true){
     'cfg-section-hours':{tagName:'DETAILS',open:false,scrollIntoView(){this.scrolled=true;}},
     'cfg-section-services':{tagName:'DETAILS',open:false,scrollIntoView(){this.scrolled=true;}},
     'person-create-details':{tagName:'DETAILS',open:false,scrollIntoView(){this.scrolled=true;}},
+    'professional-share-qr':{click(){this.clicked=true;}},
     'medico-tab-personas':{id:'medico-tab-personas'},
     'medico-tab-config':{id:'medico-tab-config'}
   };
@@ -31,7 +32,7 @@ test('first-run card is present, hidden by default, and has actionable accessibl
   assert.match(html, /id="cithela-first-steps"[^>]*hidden/);
   assert.match(html, /aria-labelledby="cithela-first-steps-title"/);
   assert.match(html, /\.cithela-first-steps\[hidden\]\{display:none!important;/);
-  for (const section of ['hours','services','people']) {
+  for (const section of ['hours','services','booking','people']) {
     assert.match(html,new RegExp('onclick="openCithelaFirstSteps\\(\\x27'+section+'\\x27\\)"'));
   }
 });
@@ -84,4 +85,14 @@ test('commercial checklist cannot create tenants, pay or change RLS',()=>{
   assert.doesNotMatch(code,/\.rpc\(|\.insert\(|\.update\(|fetch\(|localStorage|pilotTenant|service_role/);
   assert.match(html,/renderCithelaFirstSteps\(active\?s:null\)/);
   assert.match(html,/CITHELA_SECOND_TENANT_PILOT=new URLSearchParams/);
+});
+
+test('first booking shortcut opens the existing tenant-scoped share and QR page',()=>{
+  const app=harness();app.openCithelaFirstSteps('booking');
+  assert.equal(app.refs['professional-share-qr'].clicked,true);
+  assert.equal(app.tabs.length,0);
+  const offline=harness(false);offline.openCithelaFirstSteps('booking');
+  assert.equal(offline.refs['professional-share-qr'].clicked,undefined);
+  assert.match(html,/Agregar persona \(opcional\)/);
+  assert.match(html,/No hace falta cargar personas previamente para recibir solicitudes por el enlace público/);
 });
