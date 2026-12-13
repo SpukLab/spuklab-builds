@@ -764,7 +764,7 @@ html{--toolbar-height:88px;}
   </div>
 
   <div id="entityArea"><div id="deckCaptureBar"><span class="lbl">DECKS · CAPTURE MODE</span>  <button id="btnCaptureLast" disabled hidden title="Legacy capture">CAPTURE LAST</button>
-  <select id="resampleMode" aria-label="Snapshot or live capture mode"><option value="last">LAST 30s</option><optgroup label="SNAPSHOT · BPM"><option value="bar1">LAST 1 bar</option><option value="bar2">LAST 2 bars</option><option value="bar4">LAST 4 bars</option><option value="bar8">LAST 8 bars</option><option value="bar16">LAST 16 bars</option></optgroup><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
+  <select id="resampleMode" aria-label="Snapshot or live capture mode"><option value="last">LAST 30s</option><optgroup label="FUTURE · experimental dry"><option value="future1">FUTURE 1 bars</option><option value="future2">FUTURE 2 bars</option><option value="future4">FUTURE 4 bars</option><option value="future8">FUTURE 8 bars</option><option value="future16">FUTURE 16 bars</option><option value="future32">FUTURE 32 bars</option></optgroup><optgroup label="SNAPSHOT · BPM"><option value="bar1">LAST 1 bar</option><option value="bar2">LAST 2 bars</option><option value="bar4">LAST 4 bars</option><option value="bar8">LAST 8 bars</option><option value="bar16">LAST 16 bars</option></optgroup><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
 <select id="recaptureFade" title="Recapture crossfade duration"><option value=".25">FADE .25s</option><option value="1" selected>FADE 1s</option><option value="2">FADE 2s</option><option value="4">FADE 4s</option></select><select id="captureSource" title="Capture source: Fields and Decks before shared master FX"><option>MIX</option><option>FIELDS</option><option>DECKS</option></select><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck A or B</span><button id="fieldLayout" onclick="var a=document.getElementById('entityArea');a.classList.toggle('stackFields');this.textContent=a.classList.contains('stackFields')?'GRID':'STACK'">STACK</button><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
     <div id="eRow0" class="eRow"></div>
     <div id="eRow1" class="eRow"></div>
@@ -3285,6 +3285,64 @@ async function fastDryExport(take){
   }catch(ex){setStatus('FAST DRY error: '+ex.message+' — usar STEMS (DRY)');}
   finally{_fastDryBusy=false;}
 }
+async function futureCapture(bars){
+ if(_fastDryBusy||captureEngine.replaying||liveResample)return;
+ if(!audioCtx)initAudio();if(!audioCtx)return;
+ var target=deckCaptureTarget,scene=captureScene(),duration=bars*4*60/state.bpm;
+ if(duration>120){setStatus('FUTURE · maximum 120s');return;}
+ var active=scene.entities.filter(function(e){return !e.mute&&materialPool[e.materialId]&&materialPool[e.materialId].buffer;});
+ if(!active.length){setStatus('FUTURE · no loaded Fields');return;}
+ if(active.some(function(e){return ['loop','freeze','grain','drift','slice'].indexOf(e.view)<0;})){setStatus('FUTURE · unsupported playback mode');return;}
+ scene.entities.forEach(function(e){if(active.indexOf(e)<0)e.mute=true;});
+ var take={initialState:scene,duration:duration},sr=audioCtx.sampleRate,frames=Math.ceil(duration*sr);
+ _fastDryBusy=true;var started=performance.now();
+ var info=document.getElementById('deckCaptureInfo');if(info)info.textContent='FUTURE · rendering '+bars+' bars';
+ document.querySelectorAll('#deckRack [data-act=target]').forEach(function(el){el.disabled=true;});
+   var saved={ctx:audioCtx,mm:masterMix,cv:convolver,gd:glbDelay,entities:entities,state:state,running:running};
+  try{
+    // One eight-channel render, with separate stereo output for each voice.
+    var C=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+    if(!C){throw Error('OfflineAudioContext no disponible');}
+    var ctx=new C(2,frames,sr);
+    try{
+      _fastDryScheduling=true;_fastDryTime=0;
+      audioCtx=ctx;masterMix=ctx.createGain();convolver=ctx.createGain();glbDelay=ctx.createGain();
+      state=Object.assign({},saved.state,take.initialState);running=true;masterMix.connect(ctx.destination);
+      entities=take.initialState.entities.map(function(d,i){
+        var e=makeEntity('_fastDry'+i,d.name,d.role,d.view,i);
+        Object.keys(d).forEach(function(k){if(k!=='id'&&k!=='rhy'){e[k]=JSON.parse(JSON.stringify(d[k]));}});
+        e.id=d.id;
+        e.rhy=Object.assign(makeRhy(i),d.rhy||{});e.rhy.nextTime=.05+i*.01;e.rhy.stepIdx=0;
+        return e;
+      });
+      entities.forEach(function(e,i){
+        buildEntityGraph(e);
+        if(e.dnaPreset&&DNA_PRESETS[e.dnaPreset]){
+          var p=DNA_PRESETS[e.dnaPreset];e.dnaFilter.type=p.t;e.dnaFilter.frequency.value=p.f;e.dnaFilter.Q.value=p.Q;e.dnaFilter.gain.value=p.g;
+        }
+        e.gainNode.gain.value=e.level*activityMultiplier(e);
+        if(e.mute)e.gainNode.gain.value=0;
+        e.nextTime=.05+i*.02;buildSegmentsForEntity(e);
+        if(!e.mute&&isContinuousView(e.view)){startContinuousView(e);}
+        if(e.srcNode){e.srcNode.stop(take.duration);}
+      });
+      for(var t=0;t<take.duration;t+=.025){
+        _fastDryTime=t;
+        var until=Math.min(t+lookahead,take.duration);
+        entities.forEach(function(e){if(e.mute){return;}if(e.rhy.mode!=='none'){tickRhythm(e,until);}else if(e.view==='grain'){tickGrain(e,until);}else if(e.view==='drift'){tickDrift(e,until);}else if(e.view==='slice'){tickSlice(e,until);}});
+      }
+    }finally{
+      audioCtx=saved.ctx;masterMix=saved.mm;convolver=saved.cv;glbDelay=saved.gd;entities=saved.entities;state=saved.state;running=saved.running;_fastDryScheduling=false;
+    }
+    setStatus('FUTURE · rendering...');
+    var out=await ctx.startRendering();
+
+ if(deckCaptureTarget!==target)deckCaptureTarget=target;
+ enqueueResampleBuffer(out,'FUTURE '+bars+' bars');
+ setStatus('FUTURE · '+duration.toFixed(1)+'s rendered in '+((performance.now()-started)/1000).toFixed(1)+'s · experimental dry');
+ }catch(ex){setStatus('FUTURE error: '+ex.message);if(info)info.textContent='FUTURE error: '+ex.message;}
+ finally{_fastDryBusy=false;document.querySelectorAll('#deckRack [data-act=target]').forEach(function(el){el.disabled=false;});}
+}
 function renderTake(take){
   if(!take){return;}
   if(!audioCtx){initAudio();}
@@ -3484,6 +3542,7 @@ var resampleNoticeTimer=null,liveResample=null;
 function toggleResampleMode(){
   if(liveResample){finishLiveResample();return;}
   var mode=document.getElementById('resampleMode').value;
+  if(mode.indexOf('future')===0){futureCapture(Number(mode.slice(6)));return;}
   if(mode==='last'||mode.indexOf('bar')===0){resampleMixToQueue(mode);return;}
   if(!audioCtx||captureEngine.replaying){return;}
   clearTimeout(resampleNoticeTimer);
