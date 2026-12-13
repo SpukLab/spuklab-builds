@@ -2602,10 +2602,18 @@ function startTakePCM(){
     c.merge.connect(c.node);c.node.connect(c.sink);c.sink.connect(audioCtx.destination);takePCM=c;
   }catch(ex){takePCM=c;c.failed=true;closeTakePCM();}
 }
-function takePCMToQueue(take){
+function chooseTakeStems(mode,done){
+ var old=document.getElementById('takeStemChooser');if(old)old.remove();
+ var overlay=document.createElement('div');overlay.id='takeStemChooser';overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+ var panel=document.createElement('div');panel.style.cssText='background:#171522;color:#eee;border:1px solid #514969;border-radius:10px;padding:20px;width:360px;max-width:100%;box-sizing:border-box';
+ var title=document.createElement('h3');title.textContent=mode==='queue'?'SEND TO MATERIAL / QUEUE':'EXPORT · WAV 32-bit float';panel.appendChild(title);
+ var checks=[];['Voice A','Voice B','Texture','Rhythm','MIX'].forEach(function(name,i){var label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid #353044;cursor:pointer';var cb=document.createElement('input');cb.type='checkbox';cb.checked=mode!=='queue'||i===4;cb.style.cssText='width:20px;height:20px;accent-color:#44d5e8';checks.push(cb);label.appendChild(cb);label.appendChild(document.createTextNode(name));panel.appendChild(label);});
+ var actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:18px';function button(name,fn){var b=document.createElement('button');b.type='button';b.textContent=name;b.style.cssText='padding:10px;background:#29263a;color:#eee;border:1px solid #625778;border-radius:5px';b.onclick=fn;actions.appendChild(b);return b;}
+ button('ALL',function(){checks.forEach(function(c){c.checked=true;});});button('MIX ONLY',function(){checks.forEach(function(c,i){c.checked=i===4;});});button('CANCEL',function(){overlay.remove();});button(mode==='queue'?'SEND':'EXPORT',function(){var choice=checks.map(function(c,i){return c.checked?String(i+1):'';}).filter(Boolean).join(',');if(!choice)return;overlay.remove();done(choice);});panel.appendChild(actions);overlay.appendChild(panel);overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};document.body.appendChild(overlay);
+}
+function takePCMToQueue(take,choice){
   var c=take.pcm;if(!c||!audioCtx){return;}
-  var choice=prompt('Enviar a QUEUE: 1 Voice A, 2 Voice B, 3 Texture, 4 Rhythm, 5 MIX','5');
-  if(choice===null){return;}
+  if(choice===undefined){chooseTakeStems('queue',function(v){takePCMToQueue(take,v);});return;}
   var count=0;
   ['Voice A','Voice B','Texture','Rhythm','MIX'].forEach(function(name,i){
     if(!choice.split(',').some(function(v){return v.trim()===String(i+1);})){return;}
@@ -2616,10 +2624,9 @@ function takePCMToQueue(take){
   });
   if(count){audioQueue.pos=audioQueue.items.length-count;buildQueueList();markSessionDirty({immediate:true});setStatus(count+' stems → QUEUE · newly captured material selected');}else{setStatus('No audible stems selected');}
 }
-function exportTakePCM(take){
+function exportTakePCM(take,choice){
   var c=take.pcm;if(!c){return;}
-  var choice=prompt('Elegir: 1 Voice A, 2 Voice B, 3 Texture, 4 Rhythm, 5 MIX','1,2,3,4,5');
-  if(choice===null){return;}
+  if(choice===undefined){chooseTakeStems('export',function(v){exportTakePCM(take,v);});return;}
   var start=performance.now(),files=[];
   ['voiceA_dry','voiceB_dry','texture_dry','rhythm_dry','master'].forEach(function(name,i){
     if(!choice.split(',').some(function(v){return v.trim()===String(i+1);})){return;}
