@@ -549,6 +549,8 @@ html{--toolbar-height:88px;}
 #entityArea.tabFields .eRow{display:contents}
 #entityArea.tabFields .entityCard:not(.fieldSelected){display:none}
 #entityArea.tabFields .entityCard.fieldSelected{flex:1;min-height:260px;overflow:auto}
+.queueWave{width:clamp(80px,16vw,240px);height:36px;flex-shrink:1;min-width:60px;background:#171322;border-radius:3px}
+.queueHold{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;min-width:76px}
 </style>
 </head>
 <body>
@@ -2381,7 +2383,13 @@ function cloneEntityTo(srce,targetId){var te=getEntity(targetId);if(!te){return;
 // --- AUDIO QUEUE ---
 var audioQueue={items:[],pos:0,playing:-1,auto:false,autoInterval:30,autoTimer:null};
 
-var _queuePreview=null;
+var _queuePreview=null,_queueHoldButton=null,_queueHoldToken=0;
+var queueWaveCache=new WeakMap();
+function drawQueueWave(canvas,buf){var c=canvas.getContext('2d'),w=canvas.width,h=canvas.height;c.clearRect(0,0,w,h);c.strokeStyle='#51435f';c.beginPath();c.moveTo(0,h/2);c.lineTo(w,h/2);c.stroke();if(!buf||!buf.length){c.fillStyle='#999';c.font='11px sans-serif';c.fillText('NO AUDIO LOADED',8,15);return;}var peaks=queueWaveCache.get(buf);if(!peaks){peaks=new Float32Array(w);for(var ch=0;ch<buf.numberOfChannels;ch++){var d=buf.getChannelData(ch);for(var x=0;x<w;x++){var lo=Math.floor(x*d.length/w),hi=Math.min(d.length,Math.max(lo+1,Math.floor((x+1)*d.length/w)));for(var j=lo;j<hi;j++)peaks[x]=Math.max(peaks[x],Math.abs(d[j]));}}queueWaveCache.set(buf,peaks);}c.strokeStyle='#b99ae8';c.beginPath();for(var x=0;x<w;x++){var p=Math.min(1,peaks[x])*h*.47;c.moveTo(x+.5,h/2-p);c.lineTo(x+.5,h/2+p);}c.stroke();}
+function stopQueueHold(){++_queueHoldToken;var b=_queueHoldButton;_queueHoldButton=null;if(b){b.textContent='HOLD';b.classList.remove('active');}var src=_queuePreview;_queuePreview=null;if(src){try{src.stop();}catch(ex){}try{src.disconnect();}catch(ex){}}}
+function startQueueHold(item,b,wave){stopQueueHold();if(!audioCtx)initAudio();if(!audioCtx)return;audioCtx.resume();var token=++_queueHoldToken;_queueHoldButton=b;b.textContent='…';withQueueAudio(item,function(buf){if(token!==_queueHoldToken||!b.isConnected)return;if(!buf){stopQueueHold();return;}drawQueueWave(wave,buf);var src=audioCtx.createBufferSource(),g=audioCtx.createGain();src.buffer=buf;g.gain.value=.65;src.connect(g);g.connect(audioCtx.destination);_queuePreview=src;b.textContent='LISTEN';b.classList.add('active');src.onended=function(){try{src.disconnect();g.disconnect();}catch(ex){}if(_queuePreview===src)stopQueueHold();};src.start();setStatus('PREVIEW · '+item.name);});}
+window.addEventListener('blur',stopQueueHold);document.addEventListener('visibilitychange',function(){if(document.hidden)stopQueueHold();});document.addEventListener('pointerup',stopQueueHold,true);document.addEventListener('pointercancel',stopQueueHold,true);document.addEventListener('click',function(ev){if(ev.target.closest('#btnQueue,#btnPanic,#deckLibrary,#queueDrawerInner > div:first-child button'))stopQueueHold();},true);
+
 
 var deckClock=0,deckFusion=.5,deckMode='layer',deckCaptureTarget=0;
 var decks=[0,1].map(function(i){return {i:i,buffer:null,name:'EMPTY',src:null,gain:null,filter:null,level:.65,rate:1,lo:0,hi:1,reverse:false,loop:true,mode:'free',quant:4,playing:false};});
@@ -2405,7 +2413,7 @@ function deckUI(){var rack=document.getElementById('deckRack');if(!rack)return;r
 document.addEventListener('DOMContentLoaded',function(){deckUI();var last=0;function frame(ts){if(ts-last>80){last=ts;decks.forEach(function(d){var was=d._audible;d._audible=!!(d.playing&&audioCtx&&audioCtx.currentTime>=d.startAt);if(was!==d._audible&&audioCtx)deckMix();deckStatus(d);var cv=document.getElementById('deckWave'+d.i);if(!cv)return;var card=cv.parentElement,head=card.querySelector('.deckHead');if(!head){var wrap=document.createElement('div');wrap.style.position='relative';card.insertBefore(wrap,cv);wrap.appendChild(cv);head=document.createElement('div');head.className='deckHead';wrap.appendChild(head);}head.style.display=d._audible?'block':'none';if(d._audible){var p=d.headOffset+(audioCtx.currentTime-d.headAt)*d.headRate;if(d.headLoop){var len=d.headHi-d.headLo;p=d.headLo+((p-d.headLo)%len+len)%len;}p=Math.max(0,Math.min(1,p/d.buffer.duration));head.style.left=((d.headReverse?1-p:p)*100)+'%';}});}requestAnimationFrame(frame);}requestAnimationFrame(frame);});
 
 function buildQueueList(){
-  updateQueueButton();
+  stopQueueHold();updateQueueButton();
   var list=document.getElementById('queueList');if(!list){return;}list.innerHTML='';
   // Count + total duration
   var totalDur=audioQueue.items.reduce(function(acc,it){return acc+(it.duration||0);},0);
@@ -2444,8 +2452,14 @@ function buildQueueList(){
     [['','SEND'],['e0','Voice A'],['e1','Voice B'],['e2','Texture'],['e3','Rhythm']].forEach(function(pair){var opt=document.createElement('option');opt.value=pair[0];opt.textContent=pair[1];dest.appendChild(opt);});
     dest.addEventListener('change',function(){if(!dest.value){return;}var idx=audioQueue.items.indexOf(item);if(idx>=0){queueFire(idx,dest.value);}});
     var rename=document.createElement('button');rename.textContent='NAME';rename.onclick=function(){var n=prompt('Nombre del material',item.name);if(n&&n.trim()){item.name=n.trim();buildQueueList();markSessionDirty({immediate:true});}};
-    var preview=document.createElement('button');preview.textContent='PREVIEW';preview.onclick=function(ev){ev.stopPropagation();if(!audioCtx)initAudio();if(!audioCtx)return;audioCtx.resume();if(_queuePreview){var same=_queuePreview._item===item;try{_queuePreview.stop();}catch(ex){} _queuePreview=null;if(same)return;}withQueueAudio(item,function(buf){if(!buf)return;var src=audioCtx.createBufferSource(),g=audioCtx.createGain();src.buffer=buf;g.gain.value=.65;src.connect(g);g.connect(audioCtx.destination);src._item=item;_queuePreview=src;preview.textContent='STOP';src.onended=function(){if(_queuePreview===src)_queuePreview=null;preview.textContent='PREVIEW';src.disconnect();g.disconnect();};src.start();setStatus('PREVIEW · '+item.name);});};
-    [0,1].forEach(function(di){var db=document.createElement('button');db.textContent='DECK '+(di?'B':'A');db.onclick=function(ev){ev.stopPropagation();withQueueAudio(item,function(buf){if(buf&&deckLoad(decks[di],buf,item.name))setStatus('DECK '+(di?'B':'A')+' · '+item.name+' · READY');});};chip.appendChild(db);});chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(preview);chip.appendChild(rename);chip.appendChild(pb);chip.appendChild(dest);chip.appendChild(del);
+    var wave=document.createElement('canvas');wave.className='queueWave';wave.width=240;wave.height=48;wave.title='Waveform · '+item.name;drawQueueWave(wave,getQueueBuffer(item));
+    var preview=document.createElement('button');preview.className='queueHold';preview.textContent='HOLD';preview.title='Mantener presionado para escuchar';preview.setAttribute('aria-label','Mantener para escuchar '+item.name);
+    preview.onpointerdown=function(ev){if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();try{preview.setPointerCapture(ev.pointerId);}catch(ex){}startQueueHold(item,preview,wave);};
+    preview.onpointerup=preview.onpointercancel=preview.onlostpointercapture=function(){if(_queueHoldButton===preview)stopQueueHold();};
+    preview.oncontextmenu=function(ev){ev.preventDefault();};preview.onclick=function(ev){ev.stopPropagation();};
+    preview.onkeydown=function(ev){if((ev.key===' '||ev.key==='Enter')&&!ev.repeat){ev.preventDefault();startQueueHold(item,preview,wave);}};preview.onkeyup=function(ev){if(ev.key===' '||ev.key==='Enter'){ev.preventDefault();stopQueueHold();}};
+
+    [0,1].forEach(function(di){var db=document.createElement('button');db.textContent='DECK '+(di?'B':'A');db.onclick=function(ev){ev.stopPropagation();withQueueAudio(item,function(buf){if(buf&&deckLoad(decks[di],buf,item.name))setStatus('DECK '+(di?'B':'A')+' · '+item.name+' · READY');});};chip.appendChild(db);});chip.appendChild(dot);chip.appendChild(nm);chip.appendChild(wave);chip.appendChild(preview);chip.appendChild(rename);chip.appendChild(pb);chip.appendChild(dest);chip.appendChild(del);
     list.appendChild(chip);
   });
 }
