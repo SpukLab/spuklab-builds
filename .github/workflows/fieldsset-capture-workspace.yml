@@ -1,0 +1,36 @@
+name: FieldsSet capture workspace
+on:
+  pull_request:
+    paths:
+      - "spk_fieldsset_decks_test.html"
+      - "tests/fieldsset-capture*"
+      - ".github/workflows/fieldsset-capture-workspace.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node tests/fieldsset-capture-workspace.test.cjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node tests/fieldsset-capture-browser.mjs
+        env:
+          BROWSER: ${{ matrix.browser }}
