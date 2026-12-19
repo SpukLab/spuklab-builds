@@ -42,7 +42,7 @@ test("página pública solo muestra coberturas de un tenant habilitado",()=>{
  assert.match(page,/cithela_health_booking_create/);
  assert.match(page,/p_rate_id:selectedRate.id/);
  assert.match(page,/p_rate_version:selectedRate.version/);
- assert.match(page,/cithela_patient_booking_create/);
+ assert.match(page,/cithela_public_booking_create_v2/);
  assert.match(page,/healthEnabled=result.enabled===true/);
  assert.match(page,/id="health-price" role="status"/);
 });

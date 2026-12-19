@@ -21,7 +21,7 @@ test('booking public flow is opt-in and email verified',()=>{
   assert.match(sql,/u\.email_confirmed_at is not null/);
   assert.match(html,/CithelaAuthCaptcha\?\.wrap\(client\)/);
   assert.match(html,/cithela_public_booking_attach/);
-  assert.match(html,/cithela_patient_booking_create/);
+  assert.match(html,/cithela_public_booking_create_v2/);
   assert.match(html,/getUser\(\)/);
   assert.doesNotMatch(html,/window\.service_role/);
 });
@@ -213,7 +213,7 @@ test('public booking return validates selection and ignores stale availability r
  const html=read('reservar.html');
  assert.match(html,/const returning=!!restore\.time&&\$\('service'\)\.value===restore\.service&&\$\('resource'\)\.value===restore\.resource&&\$\('date'\)\.value===restore\.date/);
  assert.match(html,/if\(serial!==slotSerial\|\|loadSlots\.key!==key\)return/);
- assert.match(html,/if\(String\(e\?\.message\)==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\)\}/);
+ assert.match(html,/if\(code==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\);msg/);
  assert.match(html,/loading=false;\$\('verify-otp'\)\.disabled=false;updateContact\(\)/);
 });
 
@@ -249,3 +249,30 @@ test('Google sign-in is opt-in by live provider availability and preserves the v
 
 test('generated inactive link defaults to commercial name, preserving active and custom links',()=>{const html=read('compartir.html');const start=html.indexOf('function linkNameFromBrand(name){'),end=html.indexOf('function saveFeedback(',start);const suggest=new Function(html.slice(start,end)+';return initialLinkName')();assert.equal(suggest({enabled:false,slug:'c-f07e9cca5c9f',tenant_name:'ManiCurate'}),'manicurate');assert.equal(suggest({enabled:true,slug:'c-f07e9cca5c9f',tenant_name:'ManiCurate'}),'c-f07e9cca5c9f');assert.equal(suggest({enabled:false,slug:'mi-enlace',tenant_name:'ManiCurate'}),'mi-enlace')});
 test('save reports pending, success and error near action; sharing stays explicitly opt-in',()=>{const html=read('compartir.html');assert.match(html,/id="save-feedback" class="info" role="status"/);assert.match(html,/saveFeedback\('Guardando configuración/);assert.match(html,/saveFeedback\('Configuración guardada/);assert.match(html,/saveFeedback\('No se pudo guardar/);assert.match(html,/id="show-saved-link"/);assert.match(html,/confirm\('¿Habilitar reservas públicas/);});
+
+test('booking receipt reflects stored state and never treats missing result as confirmation',()=>{
+ const html=read('reservar.html'),start=html.indexOf('function bookingOutcome('),end=html.indexOf('function renderBookingReceipt(',start);
+ const outcome=new Function(html.slice(start,end)+';return bookingOutcome')();
+ assert.equal(outcome(null),'unknown');assert.equal(outcome({status:'confirmed'}),'unknown');
+ assert.equal(outcome({id:'a',status:'confirmed'}),'confirmed');
+ assert.equal(outcome({id:'a',status:'pending',deposit_amount_minor:0}),'pending');
+ assert.equal(outcome({id:'a',status:'pending',deposit_amount_minor:1000,deposit_status:'requested'}),'deposit');
+ assert.equal(outcome({id:'a',status:'pending',deposit_amount_minor:1000,deposit_status:'paid'}),'pending');
+ assert.equal(outcome({id:'a',status:'cancelled'}),'cancelled');
+ assert.match(html,/Todavía no tenés un turno confirmado/);
+ assert.match(html,/Revisá Mis turnos antes de volver a intentarlo/);
+ assert.match(html,/appointment:selectedRate&&result\.replayed\?null:result\.appointment/);
+ assert.match(html,/p_slug:slug,p_tenant_id:data\.tenant_id/);
+});
+test('professional selects confirmation policy with automatic default for new settings',()=>{
+ const html=read('compartir.html');
+ assert.match(html,/id="confirmation-mode"/);
+ assert.match(html,/p_confirmation_mode:\$\('confirmation-mode'\)\.value/);
+ assert.match(html,/cithela_public_booking_config_v2/);
+ const sql=read('sql-review/public-booking-confirmation-20261219.sql');
+ assert.match(sql,/confirmation_mode text NOT NULL DEFAULT 'manual'/);
+ assert.match(sql,/ALTER COLUMN confirmation_mode SET DEFAULT 'automatic'/);
+ assert.match(sql,/v_appt\.deposit_amount_minor=0 AND v_appt\.deposit_status='not_required'/);
+ assert.match(sql,/NOT coalesce\(\(v_out->>'replayed'\)::boolean,false\)/);
+ assert.match(sql,/SECURITY INVOKER/);
+});
