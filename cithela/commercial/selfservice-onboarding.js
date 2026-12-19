@@ -22,8 +22,16 @@
   $('confirm').setAttribute('aria-invalid',String(mismatch));
   return password.length>=8&&password===confirm;
  }
+ function setPasswordVisibility(id,visible){
+  const field=$(id),toggle=$('toggle-'+id);
+  field.type=visible?'text':'password';
+  toggle.setAttribute('aria-pressed',String(visible));
+  toggle.setAttribute('aria-label',visible?'Ocultar contraseña':'Mostrar contraseña');
+ }
+ for(const id of ['password','confirm'])$('toggle-'+id).addEventListener('click',()=>{if(!busy)setPasswordVisibility(id,$(id).type!=='text')});
  function render(){
   const verified=!!session?.user?.email_confirmed_at;
+  if(busy||verified)for(const id of ['password','confirm'])setPasswordVisibility(id,false);
   $('account-card').hidden=verified;$('connected').hidden=!verified;$('register').hidden=verified;
   $('trial-terms').hidden=!!resumeCode;
   $('connected-title').textContent=resumeCode==='workspace_exists'?'Tu agenda está disponible':resumeCode==='grant_ready'?'Tu prueba está autorizada':'2. Comenzar prueba';
