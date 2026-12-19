@@ -34,7 +34,7 @@ async function mock(page,health=true,authenticated=true){
     let data;
     if(name==='cithela_public_booking_catalog')data={
       ok:true,tenant_id:tenant,name:'Consultorio ficticio',timezone:'America/Argentina/Buenos_Aires',
-      locale:'es',services:[{id:service,name:'Consulta',duration_min:30,deposit_amount_minor:health?25000:0,deposit_currency:'ARS'}],
+      locale:'es',confirmation_mode:'automatic',services:[{id:service,name:'Consulta',duration_min:30,deposit_amount_minor:health?25000:0,deposit_currency:'ARS'}],
       resources:[{id:resource,name:'Profesional de prueba'}]
     };
     else if(name==='cithela_public_booking_slots')data={ok:true,slots:['10:00','10:30']};
@@ -45,8 +45,8 @@ async function mock(page,health=true,authenticated=true){
        price_status:'orientativo',amount_minor:300000,version:1,valid_until:null}
     ]:[]};
     else if(name==='cithela_public_booking_attach')data={ok:true,person_id:person};
-    else if(name==='cithela_health_booking_create'||name==='cithela_patient_booking_create'){
-      data={ok:true,code:'patient_booking_created',appointment:{id:'fake-appointment'}};
+    else if(name==='cithela_health_booking_create'||name==='cithela_public_booking_create_v2'){
+      data={ok:true,code:'patient_booking_created',appointment:{id:'fake-appointment',status:health?'pending':'confirmed',starts_at:args.p_payload.starts_at,service_name:'Consulta',duration_min:30,resource_name:'Profesional de prueba',deposit_amount_minor:health?25000:0,deposit_status:health?'requested':'not_required'}};
     }else if(name==='cithela_health_my_accounts')data={
       ok:true,accounts:[{tenant_id:tenant,name:'Consultorio ficticio',role:'owner'}]};
     else if(name==='cithela_health_rates_admin'){
@@ -118,10 +118,15 @@ async function testBooking(browser,health,authenticated=true){
  }
  await page.locator('#book').click();
  await page.locator('#success').waitFor({state:'visible'});
+ assert.match(await page.locator('#success-title').textContent(),health?/seña pendiente/:/Tu turno está confirmado/);
+ assert.match(await page.locator('#receipt-details').textContent(),/Consulta/);
+ if(health)assert.match(await page.locator('#success-text').textContent(),/Todavía no tenés un turno confirmado/);
+ await page.locator('#language').click();
+ assert.match(await page.locator('#success-title').textContent(),health?/deposit pending/:/Your appointment is confirmed/);
  const calls=await page.evaluate(()=>window.__calls);
- const made=calls.filter(x=>x.name.endsWith('booking_create'));
+ const made=calls.filter(x=>['cithela_health_booking_create','cithela_public_booking_create_v2'].includes(x.name));
  assert.equal(made.length,1);
- assert.equal(made[0].name,health?'cithela_health_booking_create':'cithela_patient_booking_create');
+ assert.equal(made[0].name,health?'cithela_health_booking_create':'cithela_public_booking_create_v2');
  if(health){
   assert.equal(made[0].args.p_rate_id,rate);
   assert.equal(made[0].args.p_rate_version,3);
