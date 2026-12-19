@@ -124,7 +124,7 @@ test('booking link name is generated from familiar business name and changing it
  assert.match(html,/id="suggest-slug"/);
  assert.match(html,/Nombre de tu enlace/);
  assert.match(html,/El enlace anterior seguirá funcionando/);
- assert.match(html,/settings=x;\$\('slug'\)\.value=x.slug/);
+ assert.match(html,/settings=x;\$\('slug'\)\.value=initialLinkName\(x\)/);
  assert.match(html,/\$\('tenant-wrap'\)\.hidden=rows\.length===1/);
 });
 test('old booking link slug routes stay bound to same tenant across catalog, slots and email attach',()=>{
@@ -246,3 +246,6 @@ test('Google sign-in is opt-in by live provider availability and preserves the v
  assert.match(html,/id="sign-in-google"/);assert.match(html,/email_confirmed_at/);
  assert.match(html,/if\(loading\|\|healthLoading\|\|!chosen\|\|!session\|\|!data\)return/);
 });
+
+test('generated inactive link defaults to commercial name, preserving active and custom links',()=>{const html=read('compartir.html');const start=html.indexOf('function linkNameFromBrand(name){'),end=html.indexOf('function saveFeedback(',start);const suggest=new Function(html.slice(start,end)+';return initialLinkName')();assert.equal(suggest({enabled:false,slug:'c-f07e9cca5c9f',tenant_name:'ManiCurate'}),'manicurate');assert.equal(suggest({enabled:true,slug:'c-f07e9cca5c9f',tenant_name:'ManiCurate'}),'c-f07e9cca5c9f');assert.equal(suggest({enabled:false,slug:'mi-enlace',tenant_name:'ManiCurate'}),'mi-enlace')});
+test('save reports pending, success and error near action; sharing stays explicitly opt-in',()=>{const html=read('compartir.html');assert.match(html,/id="save-feedback" class="info" role="status"/);assert.match(html,/saveFeedback\('Guardando configuración/);assert.match(html,/saveFeedback\('Configuración guardada/);assert.match(html,/saveFeedback\('No se pudo guardar/);assert.match(html,/id="show-saved-link"/);assert.match(html,/confirm\('¿Habilitar reservas públicas/);});
