@@ -213,7 +213,7 @@ test('public booking return validates selection and ignores stale availability r
  const html=read('reservar.html');
  assert.match(html,/const returning=!!restore\.time&&\$\('service'\)\.value===restore\.service&&\$\('resource'\)\.value===restore\.resource&&\$\('date'\)\.value===restore\.date/);
  assert.match(html,/if\(serial!==slotSerial\|\|loadSlots\.key!==key\)return/);
- assert.match(html,/if\(String\(e\?\.message\)==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\)\}/);
+ assert.match(html,/if\(code==='slot_unavailable'\)\{showBookingStage\(2\);loadSlots\(\);msg/);
  assert.match(html,/loading=false;\$\('verify-otp'\)\.disabled=false;updateContact\(\)/);
 });
 
