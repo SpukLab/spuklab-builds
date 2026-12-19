@@ -32,7 +32,7 @@ test('PostgreSQL public online confirmation: mode, authorization, deposits and i
  await claim(a,client1);await claim(b,client2);
  assert.equal((await config(a,tenant,true,'automatic')).code,'forbidden');
  assert.equal((await admin.query("SELECT has_function_privilege('anon','public.cithela_public_booking_create_v2(text,uuid,text,jsonb)','execute') ok")).rows[0].ok,false);
- const day=(await admin.query("SELECT (current_date+3)::text day")).rows[0].day;
+ const day=(await admin.query("SELECT (current_date+3)::text AS booking_day")).rows[0].booking_day;
  const payload=(person,s,h)=>({person_id:person,service_id:s,resource_id:resource,starts_at:day+'T'+h+':00:00Z',reason:''});
  const make=async(c,key,p,slug='example-a')=>(await c.query("SELECT public.cithela_public_booking_create_v2($1,$2,$3,$4) out",[slug,tenant,key,p])).rows[0].out;
  assert.equal((await make(a,'wrong-slug',payload(person1,service,'10'),'example-b')).code,'not_available');
