@@ -10,9 +10,18 @@
  let available=null,session=null,resumeCode=null,busy=false,googleAvailable=false;
  const testMode=new URLSearchParams(window.location.search).get('prueba')==='1';
  let testRegistration=false,checkSerial=0,resumeSerial=0,identityRevision=0;
+ let checking=true,availabilityCode=null;
  const identity=()=>session?.user?.id||session?.user?.email||null;
  const descriptions={capacity_reached:'Por ahora se completó el cupo de pruebas. Podés ingresar si ya tenés cuenta.',admissions_closed:'Las altas automáticas están cerradas por el momento.',captcha_rejected:'La comprobación de seguridad venció o no pudo verificarse. Intentá nuevamente.',captcha_unavailable:'No se pudo verificar la seguridad. Intentá nuevamente.',email_unverified:'Confirmá tu correo antes de continuar.',trial_already_used:'Esta cuenta ya utilizó una prueba. Ingresá a tu agenda para consultar la continuidad.',existing_invitation:'Ya tenés una invitación. Abrí el enlace recibido para continuar.',terms_required:'Las condiciones se actualizaron. Volvé a comprobar la disponibilidad y revisalas.',admission_unavailable:'No se pudo autorizar la prueba. Intentá más adelante.',server_unavailable:'El servicio no respondió. Intentá nuevamente.'};
- function message(text){$('status').textContent=text}
+ function message(text){$('status').textContent=text;$('account-status').textContent=session?.user?.email_confirmed_at?'':text}
+ function validatePassword(){
+  const password=$('password').value,confirm=$('confirm').value;
+  const note=$('password-hint');const mismatch=!!confirm&&password!==confirm;const short=!!password&&password.length<8;
+  note.textContent=short?'La contraseña debe tener al menos 8 caracteres.':mismatch?'Las contraseñas no coinciden.':password.length>=8&&confirm===password?'Las contraseñas coinciden.':'Usá al menos 8 caracteres y repetí la misma contraseña.';
+  note.setAttribute('data-invalid',String(short||mismatch));
+  $('confirm').setAttribute('aria-invalid',String(mismatch));
+  return password.length>=8&&password===confirm;
+ }
  function render(){
   const verified=!!session?.user?.email_confirmed_at;
   $('account-card').hidden=verified;$('connected').hidden=!verified;$('register').hidden=verified;
@@ -22,7 +31,14 @@
    const step=$(id);if(current)step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');
   }
   $('identity').textContent=verified?'Correo verificado: '+session.user.email:'';
-  $('create').disabled=busy||(!available&&!testRegistration);
+  const canRegister=!!available||testRegistration;
+  $('create').disabled=busy||!canRegister;
+  $('confirmation-fields').hidden=!canRegister;
+  $('create').hidden=!canRegister;
+  $('registration-note').hidden=canRegister||verified;
+  $('registration-note').textContent=checking?'Estamos comprobando si podés crear una cuenta.':availabilityCode==='capacity_reached'?'No hay cupos disponibles. Podés ingresar con una cuenta existente o consultar por una invitación.':availabilityCode==='admissions_closed'?'El registro de nuevas cuentas está cerrado. Si ya tenés cuenta, podés ingresar. Si recibiste una invitación, usá su enlace.':'No pudimos comprobar el registro. Volvé a comprobar o ingresá con tu cuenta existente.';
+  $('retry').hidden=checking||canRegister;
+  validatePassword();
   $('login').disabled=busy;
   $('google-entry').hidden=!googleAvailable||!!session||(!available&&!testRegistration);
   $('google-login').disabled=busy||!googleAvailable||!!session||(!available&&!testRegistration);
@@ -57,11 +73,12 @@
  async function check(){
   const serial=++checkSerial,revision=identityRevision,uid=identity();
   const current=()=>serial===checkSerial&&revision===identityRevision&&uid===identity();
-  available=null;testRegistration=false;$('availability').textContent='Comprobando disponibilidad…';render();
+  available=null;testRegistration=false;checking=true;availabilityCode=null;$('availability').textContent='Comprobando disponibilidad…';render();
   try{
    const res=await fetch(API+'/functions/v1/cithela-selfservice',{method:'POST',headers:{apikey:KEY,'content-type':'application/json'},body:JSON.stringify({action:'status',payload:{}}),signal:AbortSignal.timeout(8000)});
    const data=await res.json();
    if(!current())return;
+   availabilityCode=data.code;
    if(res.ok&&data.ok&&data.code==='available'&&typeof data.terms_version==='string'&&typeof data.sitekey==='string'&&data.sitekey){available=data;$('availability').textContent='Hay cupo disponible. Se comprobará nuevamente al activar la prueba.'}
    else $('availability').textContent=descriptions[data.code]||'Las altas automáticas no están disponibles. Podés consultar por WhatsApp.';
   }catch{if(!current())return;$('availability').textContent='No pudimos comprobar disponibilidad. Podés reintentar o consultar por WhatsApp.'}
@@ -75,7 +92,7 @@
    if(testRegistration)$('availability').textContent='Registro de prueba: usá solamente el correo autorizado en Administración. Crear una cuenta no concede acceso a una agenda.';
   }
   if(!current())return;
-  await resume();if(current())render();
+  checking=false;await resume();if(current())render();
  }
  $('google-login').addEventListener('click',async()=>{
   if(busy||!googleAvailable||session||(!available&&!testRegistration))return;
@@ -85,13 +102,15 @@
    if(error)throw error;
   }catch{busy=false;render();message('No pudimos ingresar con Google. Reintentá o continuá con tu correo.')}
  });
+ for(const id of ['password','confirm'])$(id).addEventListener('input',validatePassword);
  $('register').addEventListener('submit',async event=>{
   event.preventDefault();if(busy||(!available&&!testRegistration))return;
   const email=$('email').value.trim().toLowerCase(),password=$('password').value;
-  if(password.length<8||password!==$('confirm').value)return message('Las contraseñas deben coincidir y tener al menos 8 caracteres.');
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return message('Ingresá un correo electrónico válido.');
+  if(!validatePassword())return message('Las contraseñas deben coincidir y tener al menos 8 caracteres.');
   busy=true;render();message('Preparando el correo de confirmación…');
   try{
-   const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:BASE+'alta-autoservicio.html'}});
+   const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':'')}});
    if(error)throw error;
    session=data?.session||null;
    message(session?'Revisando tu cuenta…':'Revisá tu correo y abrí el enlace de confirmación. Después volvé aquí e ingresá si hace falta. No solicites varios correos seguidos.');
