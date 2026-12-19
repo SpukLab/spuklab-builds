@@ -21,7 +21,7 @@ button:disabled{opacity:.45;cursor:default}
 .info{border-left:3px solid #75b3a6;padding:8px 12px;background:#f1f7f4;font-size:.8rem;line-height:1.5;color:#47685d}
 .info.bad{border-color:#ad5263;background:#fff2f4;color:#99364d}
 #qr{width:190px;min-height:190px;display:grid;place-items:center;margin:12px auto}
-#qr canvas,#qr img{max-width:100%;height:auto}#share-output[hidden],#panel[hidden]{display:none}
+#qr canvas,#qr img{max-width:100%;height:auto}#share-output[hidden],#panel[hidden],[hidden]{display:none!important}
 .code{padding:12px;background:#f0f6f2;border:1px solid #dce8e3;border-radius:9px;overflow-wrap:anywhere;font-size:.8rem}
 .small{font-size:.75rem;color:#71847c}
 </style>
@@ -64,6 +64,8 @@ button:disabled{opacity:.45;cursor:default}
 <button class="secondary" type="button" id="save-zone" style="width:100%;margin-bottom:14px">Guardar zona horaria</button>
 <label class="toggle"><input id="enabled" type="checkbox"><span><strong>Permitir reservas desde el enlace</strong><br>Activá esta opción solo cuando hayas revisado horarios, servicios y profesionales. Los turnos nuevos quedan pendientes de confirmación.</span></label>
 <button id="save" style="margin-top:18px;width:100%">Guardar configuración</button>
+<div id="save-feedback" class="info" role="status" aria-live="polite" hidden style="margin-top:12px"></div>
+<a href="#share-output" id="show-saved-link" hidden style="display:inline-block;margin-top:12px;font-weight:650">Ver enlace y QR ↑</a>
 </section>
 
 </div>
@@ -102,6 +104,11 @@ function linkNameFromBrand(name){
   if(slug.length<3||['cithela','admin','login','booking','reservar','www','app','api','signup'].includes(slug))slug=(slug||'mi-espacio')+'-turnos';
   return slug.slice(0,50).replace(/-+$/,'');
 }
+function initialLinkName(x){
+  // Suggest a readable name only for a disabled generated link. Preserve existing links.
+  return !x.enabled&&/^c-[a-f0-9]{12}$/.test(x.slug||'')?linkNameFromBrand(x.tenant_name):x.slug;
+}
+function saveFeedback(msg,error=false,showLink=false){const el=$('save-feedback');el.hidden=false;el.textContent=msg;el.className='info'+(error?' bad':'');$('show-saved-link').hidden=!showLink;status(msg,error)}
 function updateLinkNamePreview(){
   if(!settings)return;
   const candidate=$('slug').value.trim().toLowerCase();
@@ -111,9 +118,9 @@ function updateLinkNamePreview(){
       ?'Este es el enlace actual. Solo se modifica cuando guardás.'
       :'Nuevo enlace al guardar: '+safeUrl(candidate)+'. El enlace anterior seguirá funcionando.';
 }
-async function load(){settings=null;$('share-output').hidden=true;const id=$('tenant').value;if(!id)return;try{const x=await rpc({p_tenant_id:id});settings=x;$('slug').value=x.slug;
+async function load(){settings=null;$('share-output').hidden=true;const id=$('tenant').value;if(!id)return;try{const x=await rpc({p_tenant_id:id});settings=x;$('slug').value=initialLinkName(x);$('save-feedback').hidden=true;$('show-saved-link').hidden=true;
 const proposed=linkNameFromBrand(x.tenant_name);$('suggest-slug').textContent='Usar nombre comercial: '+proposed;
-$('suggest-slug').hidden=proposed===x.slug;updateLinkNamePreview();$('locale').value=x.locale;$('enabled').checked=x.enabled;if(!$('zone').querySelector('option[value="'+x.timezone+'"]')){const opt=document.createElement('option');opt.value=x.timezone;opt.textContent=x.timezone;$('zone').appendChild(opt)}$('zone').value=x.timezone;renderShare();const block=commercialMessage(x);status(block||'Configuración cargada. Los cambios no se publican hasta guardarlos.',!!block)}catch(e){status('No se pudo cargar la configuración: '+e.message,true)}}
+$('suggest-slug').hidden=proposed===$('slug').value;updateLinkNamePreview();$('locale').value=x.locale;$('enabled').checked=x.enabled;if(!$('zone').querySelector('option[value="'+x.timezone+'"]')){const opt=document.createElement('option');opt.value=x.timezone;opt.textContent=x.timezone;$('zone').appendChild(opt)}$('zone').value=x.timezone;renderShare();const block=commercialMessage(x);status(block||'Configuración cargada. Los cambios no se publican hasta guardarlos.',!!block)}catch(e){status('No se pudo cargar la configuración: '+e.message,true)}}
 function renderShare(){if(!settings)return;const url=settings.slug?safeUrl(settings.slug):'';const active=!!settings.enabled&&settings.commercial_can_book!==false&&!!url;$('share-output').hidden=false;$('url').textContent=url||'No hay enlace de reservas habilitado.';$('availability').textContent=active?'Enlace público activado.':settings.enabled?'Enlace suspendido por el estado comercial: no permite reservar.':'Vista previa del enlace. Activá y guardá las reservas para generar el QR y compartirlo.';for(const key of ['copy','sms','wa','download'])$(key).disabled=!active;$('qr').replaceChildren();if(!active){$('qr').textContent='QR disponible después de activar las reservas.';return}if(window.QRCode){new QRCode($('qr'),{text:url,width:182,height:182,colorDark:'#243b35',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});}else{$('qr').textContent='QR no disponible sin conexión a la biblioteca.'}}
 async function loadAuthorizedSharing(){
  const id=$('tenant').value;
@@ -141,8 +148,25 @@ $('suggest-slug').addEventListener('click',()=>{
   updateLinkNamePreview();$('slug').focus();
 });
 $('save-zone').addEventListener('click',async()=>{if(!settings)return;const zone=$('zone').value;if(zone===settings.timezone){status('La zona horaria ya está guardada.');return}if(!confirm('¿Cambiar la zona horaria? Sólo está permitido antes de tener turnos registrados.'))return;$('save-zone').disabled=true;try{const {data,error}=await client.rpc('cithela_public_booking_timezone_update',{p_tenant_id:$('tenant').value,p_timezone:zone});if(error)throw error;if(!data?.ok)throw Error(data?.code||'error');await load();status('Zona horaria guardada: '+zone)}catch(e){status(e.message==='appointment_history_locked'?'Este espacio ya tiene turnos. Por seguridad, no puede cambiarse la zona horaria desde aquí.':e.message,true)}finally{$('save-zone').disabled=false}});
-$('save').addEventListener('click',async()=>{if(!settings)return;if($('enabled').checked&&$('zone').value!==settings.timezone){status('Guardá la zona horaria antes de activar las reservas.',true);return}const slug=$('slug').value.trim().toLowerCase();if(!/^[a-z0-9][a-z0-9-]{2,49}$/.test(slug)){status('El nombre del enlace debe tener entre 3 y 50 caracteres: letras, números o guiones.',true);return}if($('enabled').checked&&settings.commercial_can_book===false){status(commercialMessage(settings)||bookingErrorMessage({message:'subscription_required'}),true);return}if($('enabled').checked&&!settings.enabled&&!confirm('¿Habilitar reservas públicas? Revisá previamente servicios, horarios y disponibilidad.'))return;$('save').disabled=true;try{const x=await rpc({p_tenant_id:$('tenant').value,p_save:true,p_slug:slug,p_enabled:$('enabled').checked,p_locale:$('locale').value});settings=x;$('suggest-slug').hidden=linkNameFromBrand(x.tenant_name)===x.slug;
-updateLinkNamePreview();renderShare();status('Configuración guardada. '+(x.enabled?'El enlace está habilitado.':'El enlace permanece desactivado.')+' Los enlaces anteriores siguen funcionando.')}catch(e){status('No se pudo guardar: '+bookingErrorMessage(e),true)}finally{$('save').disabled=false}});
+$('save').addEventListener('click',async()=>{
+ if(!settings||$('save').disabled)return;
+ if($('enabled').checked&&$('zone').value!==settings.timezone){saveFeedback('Guardá la zona horaria antes de activar las reservas.',true);return}
+ const slug=$('slug').value.trim().toLowerCase();
+ if(!/^[a-z0-9][a-z0-9-]{2,49}$/.test(slug)){saveFeedback('El nombre del enlace debe tener entre 3 y 50 caracteres: letras, números o guiones.',true);return}
+ if($('enabled').checked&&settings.commercial_can_book===false){saveFeedback(commercialMessage(settings)||bookingErrorMessage({message:'subscription_required'}),true);return}
+ if($('enabled').checked&&!settings.enabled&&!confirm('¿Habilitar reservas públicas? Revisá previamente servicios, horarios y disponibilidad.'))return;
+ const tenant=$('tenant').value,controls=['save','tenant','slug','suggest-slug','locale','enabled','zone','save-zone'];
+ for(const key of controls)$(key).disabled=true;
+ $('save').textContent='Guardando…';saveFeedback('Guardando configuración…');
+ try{
+  const x=await rpc({p_tenant_id:tenant,p_save:true,p_slug:slug,p_enabled:$('enabled').checked,p_locale:$('locale').value});
+  settings=x;$('slug').value=x.slug;$('enabled').checked=x.enabled;$('locale').value=x.locale;
+  $('suggest-slug').hidden=linkNameFromBrand(x.tenant_name)===x.slug;
+  updateLinkNamePreview();renderShare();
+  saveFeedback('Configuración guardada. '+(x.enabled?'El enlace está habilitado.':'El enlace permanece desactivado.')+' Los enlaces anteriores siguen funcionando.',false,!!x.enabled&&x.commercial_can_book!==false);
+ }catch(e){saveFeedback('No se pudo guardar: '+bookingErrorMessage(e),true)}
+ finally{for(const key of controls)$(key).disabled=false;$('save').textContent='Guardar configuración'}
+});
 $('copy').addEventListener('click',async()=>{const url=safeUrl(settings.slug);try{await navigator.clipboard.writeText(url);status('Enlace copiado.')}catch{status('Seleccioná el enlace en pantalla y copialo.',true)}});
 $('sms').addEventListener('click',()=>{const url=safeUrl(settings.slug);location.href='sms:?&body='+encodeURIComponent('Reservá tu turno / Book an appointment: '+url)});
 $('wa').addEventListener('click',()=>{const url=safeUrl(settings.slug);window.open('https://wa.me/?text='+encodeURIComponent('Reservá tu turno / Book an appointment: '+url),'_blank','noopener')});
