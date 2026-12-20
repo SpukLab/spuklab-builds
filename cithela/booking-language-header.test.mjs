@@ -30,7 +30,8 @@ function setup({role='owner',initial='es',failSave=false,shareEnabled=false,shar
     'professional-share-copy':{disabled:true},
     'professional-share-native':{disabled:true},
     'professional-share-qr':{href:'',textContent:''},
-    'professional-share-description':{textContent:''}
+    'professional-share-description':{textContent:''},
+    'cfg-booking-settings-link':{hidden:true,href:''}
   };
   const env={
     $:name=>elements[name]||null,
@@ -85,6 +86,8 @@ test('operator can translate own workspace without changing public booking defau
   assert.equal(f.elements['professional-quick-actions'].hidden,false);
   assert.equal(f.elements['professional-public-booking-shortcut'].hidden,false);
   assert.equal(f.elements['professional-share-copy'].disabled,true);
+  assert.equal(f.elements['professional-share-qr'].textContent,'Ver QR');
+  assert.equal(f.elements['cfg-booking-settings-link'].hidden,true);
 });
 
 test('share section is visible when public bookings are disabled; copy/share remain locked',async()=>{
@@ -95,7 +98,9 @@ test('share section is visible when public bookings are disabled; copy/share rem
   assert.equal(f.elements['professional-share-native'].disabled,true);
   assert.match(f.elements['professional-share-description'].textContent,/Sin enlace activo/);
   assert.equal(f.elements['professional-share-qr'].href,'./compartir.html?tenant=tenant-one');
-  assert.equal(f.elements['professional-share-qr'].textContent,'QR / configurar');
+  assert.equal(f.elements['professional-share-qr'].textContent,'QR y ajustes');
+  assert.equal(f.elements['cfg-booking-settings-link'].hidden,false);
+  assert.equal(f.elements['cfg-booking-settings-link'].href,'./compartir.html?tenant=tenant-one#settings-section');
 });
 
 test('only server-confirmed active link enables copy/share',async()=>{
@@ -104,7 +109,7 @@ test('only server-confirmed active link enables copy/share',async()=>{
   await enabled.env.loadProfessionalBookingShare('tenant-one');
   assert.equal(enabled.elements['professional-share-copy'].disabled,false);
   assert.equal(enabled.elements['professional-share-native'].disabled,false);
-  assert.equal(enabled.elements['professional-share-qr'].textContent,'Ver QR');
+  assert.equal(enabled.elements['professional-share-qr'].textContent,'QR y ajustes');
   const notEnabled=setup({shareEnabled:false,shareUrl:url});
   await notEnabled.env.loadProfessionalBookingShare('tenant-one');
   assert.equal(notEnabled.elements['professional-share-copy'].disabled,true);
@@ -119,6 +124,7 @@ test('share lookup failure does not hide link/QR entry or invent a public URL',a
   f.user.tenant=null;
   f.env.updateProfessionalBookingShareVisibility();
   assert.equal(f.elements['professional-public-booking-shortcut'].hidden,true);
+  assert.equal(f.elements['cfg-booking-settings-link'].hidden,true);
 });
 
 test('failed save restores language without implying success',async()=>{
