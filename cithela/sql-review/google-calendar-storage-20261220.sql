@@ -62,4 +62,59 @@ BEGIN
  next_attempt_at=now(),attempts=0,last_error=NULL;
 END $$;
 REVOKE ALL ON FUNCTION cithela_private.calendar_enqueue(uuid,uuid,uuid,uuid,text,timestamptz,timestamptz,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- The Edge endpoint must verify the Supabase JWT with auth.getUser() before
+-- supplying p_actor. Only server_role can call these wrappers.
+CREATE FUNCTION cithela_private.calendar_begin(p_actor uuid,p_tenant uuid,p_resource uuid,p_connection uuid,p_hash text,p_verifier text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF p_connection IS NULL OR p_hash IS NULL OR p_hash !~ '^[A-Za-z0-9_-]{43}$'
+ OR p_verifier IS NULL OR length(p_verifier)>1024 OR p_verifier !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
+ THEN RETURN jsonb_build_object('ok',false,'code','invalid_authorization'); END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.cithela_tenant_memberships m
+ JOIN auth.users u ON u.id=m.user_id JOIN public.cithela_tenants t ON t.id=m.tenant_id
+ JOIN public.cithela_resources r ON r.tenant_id=t.id
+ WHERE m.tenant_id=p_tenant AND m.user_id=p_actor AND m.role='owner' AND u.email_confirmed_at IS NOT NULL
+ AND t.status='active' AND r.id=p_resource AND r.active)
+ THEN RETURN jsonb_build_object('ok',false,'code','owner_required'); END IF;
+ -- Do not replace an existing connection or retry ambiguous remote creation.
+ -- Recovery/reconnect must be explicit and inspect existing calendar first.
+ INSERT INTO cithela_private.cithela_google_calendar_connections(id,tenant_id,resource_id,actor_id)
+ VALUES(p_connection,p_tenant,p_resource,p_actor);
+ INSERT INTO cithela_private.cithela_google_calendar_oauth_states(state_hash,connection_id,sealed_verifier,expires_at)
+ VALUES(p_hash,p_connection,p_verifier,statement_timestamp()+interval '10 minutes');
+ RETURN jsonb_build_object('ok',true,'code','authorization_started');
+EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('ok',false,'code','connection_or_state_exists');
+END $$;
+CREATE FUNCTION cithela_private.calendar_consume(p_hash text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE s cithela_private.cithela_google_calendar_oauth_states%rowtype;
+ c cithela_private.cithela_google_calendar_connections%rowtype;
+BEGIN
+ SELECT * INTO s FROM cithela_private.cithela_google_calendar_oauth_states WHERE state_hash=p_hash FOR UPDATE;
+ IF NOT FOUND OR s.consumed_at IS NOT NULL OR s.expires_at<=statement_timestamp()
+ THEN RETURN jsonb_build_object('ok',false,'code','invalid_or_expired_state'); END IF;
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=s.connection_id FOR UPDATE;
+ IF NOT FOUND OR c.state<>'authorizing' THEN RETURN jsonb_build_object('ok',false,'code','connection_unavailable'); END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.cithela_tenant_memberships m
+ JOIN auth.users u ON u.id=m.user_id JOIN public.cithela_tenants t ON t.id=m.tenant_id
+ JOIN public.cithela_resources r ON r.tenant_id=t.id
+ WHERE m.tenant_id=c.tenant_id AND m.user_id=c.actor_id AND m.role='owner' AND u.email_confirmed_at IS NOT NULL
+ AND t.status='active' AND r.id=c.resource_id AND r.active)
+ THEN RETURN jsonb_build_object('ok',false,'code','owner_required'); END IF;
+ UPDATE cithela_private.cithela_google_calendar_oauth_states SET consumed_at=statement_timestamp() WHERE state_hash=p_hash;
+ UPDATE cithela_private.cithela_google_calendar_connections SET state='provisioning',updated_at=statement_timestamp() WHERE id=c.id;
+ RETURN jsonb_build_object('ok',true,'code','state_consumed','actorId',c.actor_id,'tenantId',c.tenant_id,
+ 'resourceId',c.resource_id,'connectionId',c.id,'sealedVerifier',s.sealed_verifier);
+END $$;
+CREATE FUNCTION public.cithela_calendar_begin(p_actor uuid,p_tenant uuid,p_resource uuid,p_connection uuid,p_hash text,p_verifier text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_begin(p_actor,p_tenant,p_resource,p_connection,p_hash,p_verifier); $$;
+CREATE FUNCTION public.cithela_calendar_consume(p_hash text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_consume(p_hash); $$;
+REVOKE ALL ON FUNCTION cithela_private.calendar_begin(uuid,uuid,uuid,uuid,text,text),public.cithela_calendar_begin(uuid,uuid,uuid,uuid,text,text),
+ cithela_private.calendar_consume(text),public.cithela_calendar_consume(text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT USAGE ON SCHEMA cithela_private TO service_role;
+GRANT EXECUTE ON FUNCTION cithela_private.calendar_begin(uuid,uuid,uuid,uuid,text,text),public.cithela_calendar_begin(uuid,uuid,uuid,uuid,text,text),
+ cithela_private.calendar_consume(text),public.cithela_calendar_consume(text) TO service_role;
+
 COMMIT;
