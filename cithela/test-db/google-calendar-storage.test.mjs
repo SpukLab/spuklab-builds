@@ -4,7 +4,7 @@ import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
-const fixture="CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;\nCREATE SCHEMA auth; CREATE SCHEMA cithela_private;\nCREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz);\nCREATE TABLE public.cithela_tenants(id uuid PRIMARY KEY,status text,display_name text DEFAULT 'Demo');\nCREATE TABLE public.cithela_resources(id uuid PRIMARY KEY,tenant_id uuid,active boolean,name text DEFAULT 'Agenda',UNIQUE(tenant_id,id));\nCREATE TABLE public.cithela_tenant_memberships(tenant_id uuid,user_id uuid,role text);";
+const fixture="CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;\nCREATE SCHEMA auth; CREATE SCHEMA cithela_private;\nCREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz);\nCREATE TABLE public.cithela_tenants(id uuid PRIMARY KEY,status text,display_name text DEFAULT 'Demo');\nCREATE TABLE public.cithela_resources(id uuid PRIMARY KEY,tenant_id uuid,active boolean,name text DEFAULT 'Agenda',UNIQUE(tenant_id,id));\nCREATE TABLE public.cithela_tenant_memberships(tenant_id uuid,user_id uuid,role text);\nCREATE TABLE public.cithela_appointments(id uuid PRIMARY KEY,tenant_id uuid NOT NULL,resource_id uuid NOT NULL,starts_at timestamptz NOT NULL,ends_at timestamptz NOT NULL,status text NOT NULL);";
 const migration=readFileSync(new URL('../sql-review/google-calendar-storage-20261220.sql',import.meta.url),'utf8');
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 test('calendar authorization isolation, replay prevention and private coalesced jobs',{timeout:60000},async()=>{
@@ -55,5 +55,34 @@ test('calendar authorization isolation, replay prevention and private coalesced 
  await enqueue(tenant,resource,'delete',null,null,'cancelled');
  const jobs=(await admin.query('SELECT generation::int AS n,desired_operation,starts_at FROM cithela_private.cithela_google_calendar_jobs')).rows;
  assert.deepEqual(jobs,[{n:3,desired_operation:'delete',starts_at:null}]);
+ const action=async(name,args,conn=a)=>(await conn.query('SELECT public.cithela_calendar_'+name+'('+args.map((_,i)=>'
+ }finally{clearInterval(keepalive);for(const c of [admin,a,b])if(c)await c.end().catch(()=>{});if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
+});
++(i+1)).join(',')+') AS out',args)).rows[0].out;
+ await admin.query('DELETE FROM cithela_private.cithela_google_calendar_jobs');
+ const next=id(10);
+ await admin.query("INSERT INTO public.cithela_appointments VALUES($1,$2,$3,'2027-01-01T12:00:00Z','2027-01-01T12:30:00Z','confirmed')",[next,tenant,resource]);
+ assert.equal((await action('claim_job',[owner,tenant,resource])).code,'sync_disabled');
+ assert.equal((await admin.query('SELECT count(*)::int AS n FROM cithela_private.cithela_google_calendar_jobs')).rows[0].n,0);
+ assert.equal((await action('sync_enable',[operator,tenant,resource])).ok,false);
+ assert.equal((await action('sync_enable',[owner,tenant,resource])).ok,true);
+ assert.equal((await action('claim_job',[owner,tenant,resource])).code,'empty');
+ await admin.query("UPDATE public.cithela_appointments SET starts_at='2027-01-01T13:00:00Z',ends_at='2027-01-01T13:30:00Z' WHERE id=$1",[next]);
+ const claims=await Promise.all([action('claim_job',[owner,tenant,resource],a),action('claim_job',[owner,tenant,resource],b)]);
+ assert.equal(claims.filter(x=>x.code==='claimed').length,1);assert.equal(claims.filter(x=>x.code==='busy').length,1);
+ const job=claims.find(x=>x.job).job;
+ const confirmArgs=[owner,connection,next,job.leaseId,job.generation,null];
+ assert.equal(await action('confirm_job',confirmArgs),true);
+ await admin.query("UPDATE public.cithela_appointments SET status='cancelled' WHERE id=$1",[next]);
+ assert.equal(await action('confirm_job',confirmArgs),false);
+ assert.equal(await action('finish_job',[owner,connection,next,job.leaseId,job.generation,true,false,'updated']),false);
+ const second=(await action('claim_job',[owner,tenant,resource])).job;
+ assert.equal(second.appointment.status,'cancelled');assert.equal(second.generation,2);
+ assert.equal(await action('finish_job',[owner,connection,next,second.leaseId,second.generation,true,false,'deleted']),true);
+ assert.equal((await action('claim_job',[owner,tenant,resource])).code,'empty');
+ await admin.query("INSERT INTO public.cithela_appointments VALUES($1,$2,$3,'2027-01-02T12:00:00Z','2027-01-02T12:30:00Z','confirmed')",[id(11),otherTenant,otherResource]);
+ assert.equal((await action('claim_job',[owner,tenant,resource])).code,'empty');
+ assert.equal((await action('claim_job',[owner,otherTenant,otherResource])).ok,false);
+ assert.equal((await admin.query("SELECT has_function_privilege('authenticated','public.cithela_calendar_claim_job(uuid,uuid,uuid)','execute') AS allowed")).rows[0].allowed,false);
  }finally{clearInterval(keepalive);for(const c of [admin,a,b])if(c)await c.end().catch(()=>{});if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
