@@ -1,4 +1,5 @@
 import {startCalendarAuthorization,hashCalendarState,exchangeCalendarCode,createPrivateCalendar} from './google-calendar-oauth.mjs';
+import {processCalendarJob} from './google-calendar-worker.mjs';
 const ORIGIN='https://spuklab.github.io',UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
 const send=(status,code,extra={})=>Response.json({ok:status===200,code,...extra},{status,headers});
@@ -16,12 +17,34 @@ export async function handleCalendarConnection(req,deps){
   const raw=await req.text();if(raw.length>4096)return send(413,'request_too_large');
   let p;try{p=JSON.parse(raw)}catch{return send(400,'invalid_request')}
   if(!p||typeof p!=='object'||Array.isArray(p))return send(400,'invalid_request');
-  const shapes={status:'action',start:'action,confirmed,resourceId,tenantId',complete:'action,code,state'};
+  const shapes={status:'action',start:'action,confirmed,resourceId,tenantId',complete:'action,code,state',enable_sync:'action,confirmed,resourceId,tenantId',sync_once:'action,resourceId,tenantId'};
   if(!Object.hasOwn(shapes,p.action)||Object.keys(p).sort().join(',')!==shapes[p.action])return send(400,'invalid_request');
   if(p.action==='status'){
    const r=await deps.rpc('cithela_calendar_status',{p_actor:actor.id});
    if(!r?.ok||!Array.isArray(r.resources))return send(503,'status_unavailable');
    return send(200,'calendar_status',{resources:r.resources.map(x=>({tenantId:x.tenantId,resourceId:x.resourceId,tenantName:x.tenantName,resourceName:x.resourceName,state:x.state,lastSyncedAt:x.lastSyncedAt})),syncEnabled:false});
+  }
+  if(p.action==='enable_sync'||p.action==='sync_once'){
+   // Separate opt-in and exact pilot scope. Never accept an appointment or
+   // a token from the browser, only select the authorized queue.
+   if(deps.syncEnabled!==true||!UUID.test(deps.allowedTenant||'')||!UUID.test(deps.allowedResource||'')||
+      p.tenantId!==deps.allowedTenant||p.resourceId!==deps.allowedResource)return send(403,'sync_pilot_unavailable');
+   const scope={p_actor:actor.id,p_tenant:p.tenantId,p_resource:p.resourceId};
+   if(p.action==='enable_sync'){
+    if(p.confirmed!==true)return send(400,'consent_required');
+    const r=await deps.rpc('cithela_calendar_sync_enable',scope);
+    return r?.ok?send(200,'sync_enabled',{syncEnabled:true}):send(409,'connection_unavailable');
+   }
+   const claim=await deps.rpc('cithela_calendar_claim_job',scope);
+   if(!claim?.ok)return send(409,claim?.code==='busy'?'sync_busy':'sync_unavailable');
+   if(claim.code==='empty')return send(200,'queue_empty');
+   const job=claim.job;
+   if(!job||job.connection?.actorId!==actor.id||job.connection?.tenantId!==p.tenantId||job.connection?.resourceId!==p.resourceId)return send(503,'sync_unavailable');
+   const args=x=>({p_actor:actor.id,p_connection:x.connectionId,p_appointment:x.appointmentId,p_lease:x.leaseId,p_generation:x.generation});
+   const result=await processCalendarJob({job,settings:deps.settings,encryptionKey:deps.encryptionKey,request:deps.request,
+    confirmLease:async x=>await deps.rpc('cithela_calendar_confirm_job',{...args(x),p_rotated:x.rotated})===true,
+    finish:async x=>await deps.rpc('cithela_calendar_finish_job',{...args(x),p_ok:x.result.ok,p_retry:x.result.retryable===true,p_code:x.result.code})===true});
+   return result.ok?send(200,'appointment_synchronized'):send(409,'sync_requires_review');
   }
   if(p.action==='start'){
    if(p.confirmed!==true||!UUID.test(p.tenantId||'')||!UUID.test(p.resourceId||''))return send(400,'consent_required');
