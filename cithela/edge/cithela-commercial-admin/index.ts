@@ -33,7 +33,8 @@ Deno.serve(async(request:Request)=>{
       const booking=['booking_read','booking_save','booking_timezone'].includes(action);
       const modules=['modules_read','modules_set'].includes(action);
       const partners=['partners_list','partners_invite','partners_revoke'].includes(action);
-      const command=partners?'cithela_partner_admin_command':modules?'cithela_package_admin_command':
+      const commissions=['partner_commissions_list','partner_commissions_record','partner_commissions_settle','partner_commissions_reverse'].includes(action);
+      const command=commissions?'cithela_partner_manual_command':partners?'cithela_partner_admin_command':modules?'cithela_package_admin_command':
         booking?'cithela_commercial_admin_booking_command':'cithela_commercial_admin_command';
       const {data,error}=await client.rpc(command,{
         p_actor:actorId,p_action:action,p_payload:payload

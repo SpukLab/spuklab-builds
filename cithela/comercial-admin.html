@@ -63,7 +63,7 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
  <nav class="console-nav" aria-label="Ir a sección de administración">
   <a href="#cuentas">Cuentas</a>
   <a href="#selfservice-controls">Altas</a>
-  <a href="#partners-admin">Vendedores</a>
+  <a href="#partners-admin">Vendedores</a><a href="#partner-commissions">Comisiones</a>
   <a href="#package-controls">Módulos</a>
   <a href="#expiry-notices">Vencimientos</a>
   <a href="#pricing-controls">Tarifas</a>
@@ -112,6 +112,21 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
 <form id="partner-invite-form"><label for="partner-name">Nombre del vendedor</label><input id="partner-name" maxlength="120" required><button type="submit">Crear invitación</button></form>
 <p id="partner-admin-status" role="status" aria-live="polite"></p><div id="partner-created" hidden><p>Compartí este mensaje solo con el vendedor. El código se muestra una única vez.</p><textarea id="partner-message" readonly rows="6" style="width:100%"></textarea><button type="button" id="partner-copy" class="secondary">Copiar invitación</button></div>
 <button type="button" id="partner-list-refresh" class="secondary">Consultar vendedores</button><div id="partner-list"></div></section>
+<section class="card wide" id="partner-commissions"><h2>Partners · Comisiones y liquidaciones</h2>
+<p>Registrá únicamente mensualidades del plan Básico efectivamente acreditadas, comprobadas por vos. El sistema calcula el 30% de las primeras tres. No realiza transferencias ni verifica automáticamente el comprobante.</p>
+<button type="button" class="secondary" id="commission-refresh">Consultar comisiones</button>
+<p id="commission-status" role="status" aria-live="polite"></p>
+<form id="commission-receipt" hidden>
+<label for="commission-client">Cliente referido</label><select id="commission-client" required></select>
+<label for="commission-month">Mes de servicio</label><input type="month" id="commission-month" required>
+<label for="commission-date">Fecha del cobro</label><input type="date" id="commission-date" required>
+<label for="commission-amount">Importe acreditado (ARS)</label><input id="commission-amount" type="number" min="0.01" step="0.01" required>
+<label for="commission-reference">Referencia única del cobro</label><input id="commission-reference" maxlength="120" required>
+<label><input id="commission-confirm" type="checkbox" required> Verifiqué el cobro real, no es una prueba y corresponde a una mensualidad del Básico.</label>
+<button type="submit">Registrar cobro</button></form>
+<h3>Pendientes por vendedor</h3><div id="commission-totals"></div>
+<h3>Historial de cobros y liquidaciones</h3><div id="commission-history"></div>
+</section>
  <section class="card" id="package-controls" aria-labelledby="package-controls-title" style="margin-top:18px">
   <p class="eyebrow">PAQUETES POR ESTABLECIMIENTO · PILOTO CONTROLADO</p>
   <h2 id="package-controls-title">Funciones y precio por cuenta</h2>
@@ -263,6 +278,35 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
 const SUPABASE_URL='https://mcqknmqhtmihegmifuka.supabase.co';
 const PUBLISHABLE_KEY='sb_publishable__QKhInQSZjLyncQsQoRJzw_dQuwf5jc';
 const $=id=>document.getElementById(id);
+let commissionBusy=false;
+const commissionMoney=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n/100);
+const commissionStatus=t=>$('commission-status').textContent=t;
+const commissionLabels={pending:'Pendiente',settled:'Liquidado',reversed:'Devuelto',reversal_review:'Devuelto después de liquidar: revisar'};
+async function refreshCommissions(){
+ const data=await call('partner_commissions_list'),sel=$('commission-client'),totals=$('commission-totals'),history=$('commission-history');
+ sel.replaceChildren();totals.replaceChildren();history.replaceChildren();
+ for(const x of data.clients||[]){if(x.recorded>=3)continue;const o=document.createElement('option');o.value=x.tenant_id;o.textContent=x.business+' · '+x.partner+' · mensualidad '+(x.recorded+1);sel.append(o)}
+ $('commission-receipt').hidden=!sel.options.length;
+ const groups=new Map();
+ for(const x of data.items||[]){
+  if(x.state==='pending'){if(!groups.has(x.partner_id))groups.set(x.partner_id,{name:x.partner,items:[],total:0});const g=groups.get(x.partner_id);g.items.push(x);g.total+=Number(x.commission_minor)}
+  const row=document.createElement('div');row.className='row';
+  const desc=document.createElement('p');desc.textContent=x.partner+' · '+x.business+' · '+x.billing_month.slice(0,7)+' · '+x.installment+'/3 · Cobro '+commissionMoney(x.amount_minor)+' · Comisión '+commissionMoney(x.commission_minor)+' · '+(commissionLabels[x.state]||x.state)+(x.settlement_ref?' · Liquidación '+x.settlement_ref:'');row.append(desc);
+  if(!x.reversed_at){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Registrar devolución';b.addEventListener('click',()=>{const reason=prompt('Motivo o referencia de la devolución confirmada:');if(!reason||reason.trim().length<3||!confirm('¿Registrar la devolución de este cobro?'))return;commissionAction('partner_commissions_reverse',{id:x.id,reason:reason.trim()})});row.append(b)}
+  history.append(row);
+ }
+ for(const [partnerId,g] of groups){const row=document.createElement('div'),title=document.createElement('p');title.textContent=g.name+' · '+g.items.length+' mensualidades · '+commissionMoney(g.total);row.append(title);
+  for(let offset=0;offset<g.items.length;offset+=60){const batch=g.items.slice(offset,offset+60),sum=batch.reduce((n,x)=>n+Number(x.commission_minor),0);
+   const b=document.createElement('button');b.type='button';b.textContent='Registrar liquidación manual · '+commissionMoney(sum);b.addEventListener('click',()=>{const ref=prompt('Referencia de la transferencia que YA realizaste a '+g.name+':');if(!ref||ref.trim().length<3||!confirm('¿Confirmás que ya transferiste '+commissionMoney(sum)+' a '+g.name+'? No se hará ningún pago desde CITHELA.'))return;commissionAction('partner_commissions_settle',{partner_id:partnerId,ids:batch.map(x=>x.id),expected_minor:sum,settlement_ref:ref.trim(),confirmed:true})});row.append(b)
+  }totals.append(row)}
+ if(!groups.size)totals.textContent='Sin comisiones pendientes registradas.';
+ if(!history.childNodes.length)history.textContent='Todavía no hay cobros registrados.';
+ commissionStatus('Información actualizada. El registro depende de tu verificación de los cobros.');
+}
+async function commissionAction(action,payload){if(commissionBusy||$('console').hidden)return false;commissionBusy=true;try{await call(action,payload);await refreshCommissions();commissionStatus('Registro guardado. No se efectuaron transferencias.');return true}catch(e){commissionStatus(e.message+' · Actualizá el listado antes de reintentar.');return false}finally{commissionBusy=false}}
+$('commission-refresh').addEventListener('click',async()=>{if(commissionBusy||$('console').hidden)return;commissionBusy=true;try{await refreshCommissions()}catch(e){commissionStatus(e.message)}finally{commissionBusy=false}});
+$('commission-receipt').addEventListener('submit',async e=>{e.preventDefault();if(commissionBusy)return;const amount=Number($('commission-amount').value);if(!Number.isFinite(amount)||amount<=0||!$('commission-confirm').checked)return;const ok=await commissionAction('partner_commissions_record',{tenant_id:$('commission-client').value,amount_minor:Math.round(amount*100),billing_month:$('commission-month').value+'-01',received_on:$('commission-date').value,receipt_ref:$('commission-reference').value.trim(),confirmed:true});if(ok){$('commission-reference').value='';$('commission-confirm').checked=false}});
+
 let supa=null,last=null,busy=false;
 const money=value=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:0}).format(Number(value)/100);
 const tell=msg=>{$('message').textContent=msg};

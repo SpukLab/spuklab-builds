@@ -304,3 +304,20 @@ test('only verified platform administrator can issue or revoke seller invitation
  assert.equal((await parse(await handleCithelaCommercialAdmin(req('partners_invite',{name:'Christopher'}),options({resolveUser:async()=>({id:other,emailConfirmed:true})}).settings))).status,403);
  assert.equal(commands.length,1);
 });
+
+test('manual commission commands are admin-only and never execute a transfer',async()=>{
+ const {settings,commands}=options();
+ const receipt={tenant_id:other,amount_minor:1500000,billing_month:'2026-12-01',received_on:'2026-12-20',receipt_ref:'mp-123',confirmed:true};
+ const settle={partner_id:other,ids:[admin],expected_minor:450000,settlement_ref:'transfer-123',confirmed:true};
+ for(const [action,payload] of [['partner_commissions_list',{}],['partner_commissions_record',receipt],['partner_commissions_settle',settle],['partner_commissions_reverse',{id:admin,reason:'Refund verified'}]]){
+  assert.equal((await parse(await handleCithelaCommercialAdmin(req(action,payload),settings))).status,200);
+  assert.equal((await parse(await handleCithelaCommercialAdmin(req(action,payload),options({resolveUser:async()=>({id:other,emailConfirmed:true})}).settings))).status,403);
+ }
+ for(const [action,payload] of [['partner_commissions_record',{...receipt,confirmed:false}],['partner_commissions_record',{...receipt,commission_minor:1}],['partner_commissions_settle',{...settle,ids:[admin,admin]}],['partner_commissions_settle',{...settle,confirmed:false}]]){
+  assert.equal((await parse(await handleCithelaCommercialAdmin(req(action,payload),settings))).status,400);
+ }
+ assert.equal(commands.length,4);
+ const html=readFileSync(new URL('./comercial-admin.html',import.meta.url),'utf8');
+ assert.match(html,/async function refreshCommissions/);assert.match(html,/Registrar liquidación manual/);
+ assert.match(html,/No se hará ningún pago desde CITHELA/);
+});

@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import EmbeddedPostgres from 'embedded-postgres';
+const fixture="CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;\nCREATE SCHEMA auth; CREATE SCHEMA cithela_private;\nCREATE TABLE auth.users(id uuid PRIMARY KEY,email_confirmed_at timestamptz);\nCREATE TABLE public.cithela_tenants(id uuid PRIMARY KEY,display_name text);\nCREATE TABLE cithela_private.cithela_partners(id uuid PRIMARY KEY,display_name text);\nCREATE TABLE cithela_private.cithela_partner_referrals(owner_user_id uuid PRIMARY KEY,partner_id uuid,consent_version text,claimed_at timestamptz);\nCREATE TABLE cithela_private.cithela_selfservice_admissions(user_id uuid PRIMARY KEY,accepted_at timestamptz);\nCREATE TABLE cithela_private.cithela_commercial_entitlements(tenant_id uuid PRIMARY KEY,owner_user_id uuid,plan_code text,created_at timestamptz);";
+const migration=readFileSync(new URL('../sql-review/partners-manual-commissions-20261220.sql',import.meta.url),'utf8');
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+test('manual commissions: receipt evidence, idempotence, three installments, settlement, reversals and isolation',{timeout:60000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'cithela-manual-commissions-'));
+ const db=new EmbeddedPostgres({databaseDir:join(dir,'db'),port:55451,user:'postgres',password:'local-test-only',persistent:false,autoRehydrateSymlinks:true,postgresFlags:['-c','unix_socket_directories='],onLog:()=>{},onError:()=>{}});
+ const keepalive=setInterval(()=>{},1000);let admin,a,b;
+ try{
+ await db.initialise();await db.start();admin=db.getPgClient();a=db.getPgClient();b=db.getPgClient();await Promise.all([admin.connect(),a.connect(),b.connect()]);
+ await admin.query(fixture);await admin.query(migration);
+ const [actor,owner,partner,tenant,otherOwner,otherTenant]=[1,2,3,4,5,6].map(id);
+ for(const u of [actor,owner,otherOwner])await admin.query('INSERT INTO auth.users VALUES($1,now())',[u]);
+ await admin.query("INSERT INTO public.cithela_tenants VALUES($1,'Referred business'),($2,'Other business')",[tenant,otherTenant]);
+ await admin.query("INSERT INTO cithela_private.cithela_partners VALUES($1,'Partner A')",[partner]);
+ await admin.query("INSERT INTO cithela_private.cithela_partner_referrals VALUES($1,$2,'partner-v1','2026-01-01Z')",[owner,partner]);
+ await admin.query("INSERT INTO cithela_private.cithela_selfservice_admissions VALUES($1,'2026-01-02Z')",[owner]);
+ await admin.query("INSERT INTO cithela_private.cithela_commercial_entitlements VALUES($1,$2,'cithela-monthly','2026-01-03Z'),($3,$4,'cithela-monthly','2026-01-03Z')",[tenant,owner,otherTenant,otherOwner]);
+ const access=(await admin.query("SELECT has_function_privilege('authenticated','public.cithela_partner_manual_command(uuid,text,jsonb)','execute') AS auth,has_function_privilege('anon','public.cithela_partner_manual_command(uuid,text,jsonb)','execute') AS anon,has_table_privilege('service_role','cithela_private.cithela_partner_manual_commissions','insert') AS write")).rows[0];
+ assert.deepEqual(access,{auth:false,anon:false,write:false});
+ await a.query('SET ROLE service_role');await b.query('SET ROLE service_role');
+ const call=async(action,payload={},c=a)=>(await c.query('SELECT public.cithela_partner_manual_command($1,$2,$3) AS out',[actor,action,payload])).rows[0].out;
+ const receipt=i=>({tenant_id:tenant,amount_minor:1500000,billing_month:'2026-0'+i+'-01',received_on:'2026-0'+i+'-15',receipt_ref:'mp-'+i,confirmed:true});
+ const initial=await call('partner_commissions_list');assert.equal(initial.clients.length,1);
+ assert.equal((await call('partner_commissions_record',{...receipt(1),confirmed:false})).ok,false);
+ assert.equal((await call('partner_commissions_record',{...receipt(1),tenant_id:otherTenant})).code,'not_eligible');
+ const race=await Promise.all([call('partner_commissions_record',receipt(1),a),call('partner_commissions_record',receipt(1),b)]);
+ assert.deepEqual(race.map(x=>x.code).sort(),['already_recorded','receipt_recorded']);
+ assert.equal((await call('partner_commissions_record',{...receipt(1),receipt_ref:'different'})).code,'period_conflict');
+ assert.equal((await call('partner_commissions_record',receipt(2))).ok,true);
+ assert.equal((await call('partner_commissions_record',receipt(3))).ok,true);
+ assert.equal((await call('partner_commissions_record',receipt(4))).code,'three_months_recorded');
+ let snapshot=await call('partner_commissions_list');assert.equal(snapshot.items.length,3);assert.equal(snapshot.items.reduce((n,x)=>n+x.commission_minor,0),1350000);
+ const ids=snapshot.items.map(x=>x.id);const settlement={partner_id:partner,ids,expected_minor:1350000,settlement_ref:'manual-transfer-1',confirmed:true};
+ assert.equal((await call('partner_commissions_settle',{...settlement,expected_minor:1})).code,'refresh_required');
+ assert.equal((await call('partner_commissions_settle',settlement)).code,'settlement_recorded');
+ assert.equal((await call('partner_commissions_settle',settlement)).code,'refresh_required');
+ assert.equal((await call('partner_commissions_reverse',{id:ids[0],reason:'Refund verified'})).code,'reversal_recorded');
+ snapshot=await call('partner_commissions_list');assert.equal(snapshot.items.filter(x=>x.state==='settled').length,2);assert.equal(snapshot.items.filter(x=>x.state==='reversal_review').length,1);
+ assert.equal((await call('partner_commissions_record',receipt(4))).code,'three_months_recorded');
+ }finally{clearInterval(keepalive);for(const c of [admin,a,b])if(c)await c.end().catch(()=>{});if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
+});
