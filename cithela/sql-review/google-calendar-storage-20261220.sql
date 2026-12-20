@@ -77,6 +77,12 @@ BEGIN
  WHERE m.tenant_id=p_tenant AND m.user_id=p_actor AND m.role='owner' AND u.email_confirmed_at IS NOT NULL
  AND t.status='active' AND r.id=p_resource AND r.active)
  THEN RETURN jsonb_build_object('ok',false,'code','owner_required'); END IF;
+ -- An expired, unused authorization can be discarded safely; never recycle
+ -- a provisioning/active/review connection or a consumed state.
+ PERFORM 1 FROM cithela_private.cithela_google_calendar_connections c WHERE c.tenant_id=p_tenant AND c.resource_id=p_resource FOR UPDATE;
+ DELETE FROM cithela_private.cithela_google_calendar_oauth_states s USING cithela_private.cithela_google_calendar_connections c
+ WHERE s.connection_id=c.id AND c.tenant_id=p_tenant AND c.resource_id=p_resource AND c.state='authorizing' AND s.consumed_at IS NULL AND s.expires_at<=statement_timestamp();
+ DELETE FROM cithela_private.cithela_google_calendar_connections c WHERE c.tenant_id=p_tenant AND c.resource_id=p_resource AND c.state='authorizing' AND NOT EXISTS(SELECT 1 FROM cithela_private.cithela_google_calendar_oauth_states s WHERE s.connection_id=c.id);
  -- Do not replace an existing connection or retry ambiguous remote creation.
  -- Recovery/reconnect must be explicit and inspect existing calendar first.
  INSERT INTO cithela_private.cithela_google_calendar_connections(id,tenant_id,resource_id,actor_id)
@@ -86,7 +92,7 @@ BEGIN
  RETURN jsonb_build_object('ok',true,'code','authorization_started');
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('ok',false,'code','connection_or_state_exists');
 END $$;
-CREATE FUNCTION cithela_private.calendar_consume(p_hash text)
+CREATE FUNCTION cithela_private.calendar_consume(p_actor uuid,p_hash text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE s cithela_private.cithela_google_calendar_oauth_states%rowtype;
  c cithela_private.cithela_google_calendar_connections%rowtype;
@@ -94,7 +100,7 @@ BEGIN
  SELECT * INTO s FROM cithela_private.cithela_google_calendar_oauth_states WHERE state_hash=p_hash FOR UPDATE;
  IF NOT FOUND OR s.consumed_at IS NOT NULL OR s.expires_at<=statement_timestamp()
  THEN RETURN jsonb_build_object('ok',false,'code','invalid_or_expired_state'); END IF;
- SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=s.connection_id FOR UPDATE;
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=s.connection_id AND actor_id=p_actor FOR UPDATE;
  IF NOT FOUND OR c.state<>'authorizing' THEN RETURN jsonb_build_object('ok',false,'code','connection_unavailable'); END IF;
  IF NOT EXISTS(SELECT 1 FROM public.cithela_tenant_memberships m
  JOIN auth.users u ON u.id=m.user_id JOIN public.cithela_tenants t ON t.id=m.tenant_id
@@ -109,12 +115,57 @@ BEGIN
 END $$;
 CREATE FUNCTION public.cithela_calendar_begin(p_actor uuid,p_tenant uuid,p_resource uuid,p_connection uuid,p_hash text,p_verifier text)
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_begin(p_actor,p_tenant,p_resource,p_connection,p_hash,p_verifier); $$;
-CREATE FUNCTION public.cithela_calendar_consume(p_hash text)
-RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_consume(p_hash); $$;
+CREATE FUNCTION public.cithela_calendar_consume(p_actor uuid,p_hash text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_consume(p_actor,p_hash); $$;
 REVOKE ALL ON FUNCTION cithela_private.calendar_begin(uuid,uuid,uuid,uuid,text,text),public.cithela_calendar_begin(uuid,uuid,uuid,uuid,text,text),
- cithela_private.calendar_consume(text),public.cithela_calendar_consume(text) FROM PUBLIC,anon,authenticated,service_role;
+ cithela_private.calendar_consume(uuid,text),public.cithela_calendar_consume(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT USAGE ON SCHEMA cithela_private TO service_role;
 GRANT EXECUTE ON FUNCTION cithela_private.calendar_begin(uuid,uuid,uuid,uuid,text,text),public.cithela_calendar_begin(uuid,uuid,uuid,uuid,text,text),
- cithela_private.calendar_consume(text),public.cithela_calendar_consume(text) TO service_role;
+ cithela_private.calendar_consume(uuid,text),public.cithela_calendar_consume(uuid,text) TO service_role;
+
+
+-- Status returns only connection metadata for owner resources. No credentials.
+CREATE FUNCTION cithela_private.calendar_status(p_actor uuid)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+ SELECT jsonb_build_object('ok',true,'resources',coalesce(jsonb_agg(jsonb_build_object(
+ 'tenantId',t.id,'tenantName',t.display_name,'resourceId',r.id,'resourceName',r.name,
+ 'state',coalesce(c.state,'not_connected'),'lastSyncedAt',c.last_synced_at)
+ ORDER BY t.display_name,r.name),'[]'::jsonb))
+ FROM public.cithela_tenant_memberships m JOIN auth.users u ON u.id=m.user_id
+ JOIN public.cithela_tenants t ON t.id=m.tenant_id JOIN public.cithela_resources r ON r.tenant_id=t.id
+ LEFT JOIN cithela_private.cithela_google_calendar_connections c ON c.tenant_id=t.id AND c.resource_id=r.id
+ WHERE m.user_id=p_actor AND m.role='owner' AND u.email_confirmed_at IS NOT NULL AND t.status='active' AND r.active;
+$$;
+-- Persist encrypted refresh token BEFORE remote creation. No blind retry after
+-- an ambiguous create. Mark review instead; preserve token for safe recovery.
+CREATE FUNCTION cithela_private.calendar_provision(p_actor uuid,p_connection uuid,p_token text,p_calendar text,p_phase text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE c cithela_private.cithela_google_calendar_connections%rowtype;
+BEGIN
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=p_connection AND actor_id=p_actor FOR UPDATE;
+ IF NOT FOUND OR c.state<>'provisioning' THEN RETURN jsonb_build_object('ok',false,'code','connection_unavailable'); END IF;
+ IF p_phase='review' THEN
+  UPDATE cithela_private.cithela_google_calendar_connections SET state='review',updated_at=now() WHERE id=c.id;
+  RETURN jsonb_build_object('ok',true,'code','review_required');
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.cithela_tenant_memberships m JOIN auth.users u ON u.id=m.user_id
+ JOIN public.cithela_tenants t ON t.id=m.tenant_id JOIN public.cithela_resources r ON r.tenant_id=t.id
+ WHERE m.user_id=p_actor AND m.tenant_id=c.tenant_id AND m.role='owner' AND u.email_confirmed_at IS NOT NULL
+ AND t.status='active' AND r.id=c.resource_id AND r.active) THEN RETURN jsonb_build_object('ok',false,'code','owner_required'); END IF;
+ IF p_phase='token' AND c.sealed_refresh_token IS NULL AND p_token IS NOT NULL AND length(p_token)<=12000 AND p_token ~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' AND p_calendar IS NULL THEN
+  UPDATE cithela_private.cithela_google_calendar_connections SET sealed_refresh_token=p_token,updated_at=now() WHERE id=c.id;
+  RETURN jsonb_build_object('ok',true,'code','token_staged');
+ ELSIF p_phase='calendar' AND c.sealed_refresh_token IS NOT NULL AND p_token IS NULL AND p_calendar IS NOT NULL AND length(p_calendar)<=512 AND p_calendar ~ '^[A-Za-z0-9._%+-]+@group\.calendar\.google\.com$' THEN
+  UPDATE cithela_private.cithela_google_calendar_connections SET calendar_id=p_calendar,state='active',updated_at=now() WHERE id=c.id;
+  RETURN jsonb_build_object('ok',true,'code','calendar_connected');
+ END IF;
+ RETURN jsonb_build_object('ok',false,'code','invalid_provisioning');
+EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('ok',false,'code','calendar_conflict');
+END $$;
+CREATE FUNCTION public.cithela_calendar_status(p_actor uuid) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_status(p_actor); $$;
+CREATE FUNCTION public.cithela_calendar_provision(p_actor uuid,p_connection uuid,p_token text,p_calendar text,p_phase text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_provision(p_actor,p_connection,p_token,p_calendar,p_phase); $$;
+REVOKE ALL ON FUNCTION cithela_private.calendar_status(uuid),public.cithela_calendar_status(uuid),cithela_private.calendar_provision(uuid,uuid,text,text,text),public.cithela_calendar_provision(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION cithela_private.calendar_status(uuid),public.cithela_calendar_status(uuid),cithela_private.calendar_provision(uuid,uuid,text,text,text),public.cithela_calendar_provision(uuid,uuid,text,text,text) TO service_role;
 
 COMMIT;
