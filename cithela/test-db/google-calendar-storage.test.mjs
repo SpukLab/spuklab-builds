@@ -56,6 +56,15 @@ test('calendar authorization isolation, replay prevention and private coalesced 
  const jobs=(await admin.query('SELECT generation::int AS n,desired_operation,starts_at FROM cithela_private.cithela_google_calendar_jobs')).rows;
  assert.deepEqual(jobs,[{n:3,desired_operation:'delete',starts_at:null}]);
  const action=async(name,args,conn=a)=>(await conn.query('SELECT public.cithela_calendar_'+name+'('+args.map((_,i)=>'
+ const prepare=await action('disconnect_prepare',[owner,tenant,resource]);
+ assert.equal(prepare.code,'revocation_ready');assert.equal(prepare.sealedRefreshToken,'v1.test.refresh');
+ assert.equal((await action('claim_job',[owner,tenant,resource])).ok,false);
+ assert.equal(await action('disconnect_finish',[owner,connection,'different']),false);
+ assert.equal(await action('disconnect_finish',[owner,connection,prepare.sealedRefreshToken]),true);
+ assert.equal((await action('status',[owner])).resources[0].state,'disconnected');
+ assert.equal((await action('status',[owner])).resources[0].syncEnabled,false);
+ assert.equal((await action('disconnect_prepare',[owner,tenant,resource])).code,'already_disconnected');
+ assert.equal((await admin.query('SELECT sealed_refresh_token FROM cithela_private.cithela_google_calendar_connections WHERE id=$1',[connection])).rows[0].sealed_refresh_token,null);
  }finally{clearInterval(keepalive);for(const c of [admin,a,b])if(c)await c.end().catch(()=>{});if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
 +(i+1)).join(',')+') AS out',args)).rows[0].out;
