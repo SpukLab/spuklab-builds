@@ -4858,15 +4858,38 @@ async function loadCalendarConnections(){
   for(const row of data.resources||[]){
    if(row.tenantId!==tenant)continue;
    const card=document.createElement('div'),p=document.createElement('p');
-   p.textContent=row.resourceName+' · '+(labels[row.state]||'Estado no disponible');card.append(p);
+   p.textContent=row.resourceName+' · '+(row.state==='active'&&row.syncEnabled?'Sincronización supervisada habilitada':labels[row.state]||'Estado no disponible');card.append(p);
    if(row.state==='not_connected'||row.state==='authorizing'){
     const b=document.createElement('button');b.type='button';b.className='btn-main soft';b.textContent='Conectar con Google';b.addEventListener('click',()=>startCalendarConnection(row));card.append(b)
    }
+   const action=(label,name,confirmText)=>{const b=document.createElement('button');b.type='button';b.className='btn-main soft';b.textContent=label;b.addEventListener('click',()=>calendarPilotAction(row,name,confirmText));card.append(b)};
+   if(row.state==='active'&&data.syncEnabled===true){
+    if(!row.syncEnabled)action('Habilitar prueba de sincronización','enable_sync','¿Habilitar la prueba en esta agenda? Solo se exportarán cambios de turnos desde ahora. Utilizá datos ficticios.');
+    else action('Sincronizar próximo cambio','sync_once','');
+   }
+   if(row.state==='active'||row.state==='review')action('Desconectar Google Calendar','disconnect','¿Detener la sincronización y revocar el permiso de CITHELA? Los eventos que ya exportaste permanecerán en Google.');
    list.append(card);
   }
-  note.textContent=data.syncEnabled===true?'Conexión consultada.':'Piloto de conexión: todavía no se exportan turnos.';
+  note.textContent=data.syncEnabled===true?'Piloto supervisado: los cambios se procesan de a uno.':'Piloto de conexión: todavía no se exportan turnos.';
  }catch{if(serial===calendarUiSerial&&key===calendarUiKey){list.replaceChildren();note.textContent='Google Calendar aún no está habilitado para esta cuenta.'}}
  finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+}
+async function calendarPilotAction(row,action,confirmText){
+ if(calendarUiBusy||!calendarUiKey||row.tenantId!==CithelaCloud.state().tenant?.id)return;
+ if(confirmText&&!confirm(confirmText))return;
+ const serial=++calendarUiSerial,key=calendarUiKey;calendarUiBusy=true;
+ const note=$('calendar-connection-note');let message='';
+ try{
+  const body={action,tenantId:row.tenantId,resourceId:row.resourceId};
+  if(action!=='sync_once')body.confirmed=true;
+  const data=await CithelaCloud.calendarConnectionCommand(body);
+  if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+  message=({queue_empty:'No hay cambios pendientes para sincronizar.',appointment_synchronized:'Cambio sincronizado. Revisá Google Calendar.',sync_enabled:'Prueba habilitada. Creá un turno ficticio y sincronizá el próximo cambio.',calendar_disconnected:'Desconectado. Los eventos existentes permanecen en Google.'})[data.code]||'Operación finalizada.';
+ }catch{message='No se pudo completar la operación. Consultá el estado antes de reintentar.'}
+ finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+ if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+ await loadCalendarConnections();
+ if(key===calendarUiKey)note.textContent=message;
 }
 async function startCalendarConnection(row){
  if(calendarUiBusy||!calendarUiKey||row.tenantId!==CithelaCloud.state().tenant?.id)return;
