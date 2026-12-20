@@ -1,0 +1,46 @@
+import {startCalendarAuthorization,hashCalendarState,exchangeCalendarCode,createPrivateCalendar} from './google-calendar-oauth.mjs';
+const ORIGIN='https://spuklab.github.io',UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
+const send=(status,code,extra={})=>Response.json({ok:status===200,code,...extra},{status,headers});
+export async function handleCalendarConnection(req,deps){
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+ if(req.method!=='POST'||req.headers.get('origin')!==ORIGIN)return send(403,'origin_denied');
+ // Hard off unless explicitly enabled for an approved pilot. Connection
+ // creates a private calendar only; no appointment export yet.
+ if(deps.enabled!==true||!deps.allowedActor||!UUID.test(deps.allowedActor))return send(503,'calendar_pilot_unavailable');
+ try{
+  const jwt=/^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization')||'')?.[1];
+  if(!jwt)return send(401,'unauthenticated');
+  const actor=await deps.user(jwt);
+  if(!actor?.emailConfirmed||actor.id!==deps.allowedActor)return send(403,'pilot_owner_required');
+  const raw=await req.text();if(raw.length>4096)return send(413,'request_too_large');
+  let p;try{p=JSON.parse(raw)}catch{return send(400,'invalid_request')}
+  if(!p||typeof p!=='object'||Array.isArray(p))return send(400,'invalid_request');
+  const shapes={status:'action',start:'action,confirmed,resourceId,tenantId',complete:'action,code,state'};
+  if(!Object.hasOwn(shapes,p.action)||Object.keys(p).sort().join(',')!==shapes[p.action])return send(400,'invalid_request');
+  if(p.action==='status'){
+   const r=await deps.rpc('cithela_calendar_status',{p_actor:actor.id});
+   if(!r?.ok||!Array.isArray(r.resources))return send(503,'status_unavailable');
+   return send(200,'calendar_status',{resources:r.resources.map(x=>({tenantId:x.tenantId,resourceId:x.resourceId,tenantName:x.tenantName,resourceName:x.resourceName,state:x.state,lastSyncedAt:x.lastSyncedAt})),syncEnabled:false});
+  }
+  if(p.action==='start'){
+   if(p.confirmed!==true||!UUID.test(p.tenantId||'')||!UUID.test(p.resourceId||''))return send(400,'consent_required');
+   const ctx={actorId:actor.id,tenantId:p.tenantId,resourceId:p.resourceId,connectionId:crypto.randomUUID()};
+   const a=await startCalendarAuthorization({settings:deps.settings,context:ctx,encryptionKey:deps.encryptionKey});
+   const r=await deps.rpc('cithela_calendar_begin',{p_actor:actor.id,p_tenant:ctx.tenantId,p_resource:ctx.resourceId,p_connection:ctx.connectionId,p_hash:a.stateHash,p_verifier:a.sealedVerifier});
+   return r?.ok?send(200,'authorization_started',{authorizationUrl:a.authorizationUrl}):send(409,r?.code==='owner_required'?'owner_required':'connection_unavailable');
+  }
+  if(typeof p.state!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(p.state)||typeof p.code!=='string'||!p.code||p.code.length>2048)return send(400,'invalid_callback');
+  const ctx=await deps.rpc('cithela_calendar_consume',{p_actor:actor.id,p_hash:await hashCalendarState(p.state)});
+  if(!ctx?.ok||ctx.actorId!==actor.id)return send(409,'invalid_or_expired_state');
+  const provision=(phase,token=null,calendar=null)=>deps.rpc('cithela_calendar_provision',{p_actor:actor.id,p_connection:ctx.connectionId,p_token:token,p_calendar:calendar,p_phase:phase});
+  const review=async()=>{try{await provision('review')}catch{}return send(409,'connection_requires_review')};
+  const tokens=await exchangeCalendarCode({settings:deps.settings,context:ctx,encryptionKey:deps.encryptionKey,sealedVerifier:ctx.sealedVerifier,code:p.code,request:deps.request});
+  if(!tokens.ok)return review();
+  if(!(await provision('token',tokens.sealedRefreshToken))?.ok)return review();
+  const calendar=await createPrivateCalendar({accessToken:tokens.accessToken,request:deps.request});
+  if(!calendar.ok)return review();
+  if(!(await provision('calendar',null,calendar.calendarId))?.ok)return review();
+  return send(200,'calendar_connected',{syncEnabled:false});
+ }catch{return send(503,'calendar_unavailable')}
+}
