@@ -168,4 +168,140 @@ RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cith
 REVOKE ALL ON FUNCTION cithela_private.calendar_status(uuid),public.cithela_calendar_status(uuid),cithela_private.calendar_provision(uuid,uuid,text,text,text),public.cithela_calendar_provision(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION cithela_private.calendar_status(uuid),public.cithela_calendar_status(uuid),cithela_private.calendar_provision(uuid,uuid,text,text,text),public.cithela_calendar_provision(uuid,uuid,text,text,text) TO service_role;
 
+
+-- Opt-in queue: no job is exported just because OAuth succeeded.
+ALTER TABLE cithela_private.cithela_google_calendar_connections ADD COLUMN sync_enabled boolean NOT NULL DEFAULT false;
+CREATE INDEX cithela_calendar_jobs_due ON cithela_private.cithela_google_calendar_jobs(connection_id,next_attempt_at);
+CREATE FUNCTION cithela_private.calendar_sync_scope(p_actor uuid,p_tenant uuid,p_resource uuid)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT c.id FROM cithela_private.cithela_google_calendar_connections c
+ JOIN public.cithela_tenant_memberships m ON m.tenant_id=c.tenant_id AND m.user_id=c.actor_id
+ JOIN auth.users u ON u.id=m.user_id JOIN public.cithela_tenants t ON t.id=c.tenant_id
+ JOIN public.cithela_resources r ON r.tenant_id=c.tenant_id AND r.id=c.resource_id
+ WHERE c.actor_id=p_actor AND c.tenant_id=p_tenant AND c.resource_id=p_resource
+ AND m.role='owner' AND u.email_confirmed_at IS NOT NULL AND t.status='active' AND r.active
+ AND c.state='active';
+$$;
+CREATE FUNCTION cithela_private.calendar_sync_enable(p_actor uuid,p_tenant uuid,p_resource uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE cid uuid;
+BEGIN
+ cid:=cithela_private.calendar_sync_scope(p_actor,p_tenant,p_resource);
+ IF cid IS NULL THEN RETURN jsonb_build_object('ok',false,'code','owner_connection_required'); END IF;
+ -- Pilot is intentionally only for subsequent appointment changes, no backfill.
+ UPDATE cithela_private.cithela_google_calendar_connections SET sync_enabled=true,updated_at=now()
+ WHERE id=cid AND state='active';
+ RETURN jsonb_build_object('ok',FOUND,'code','sync_enabled');
+END $$;
+CREATE FUNCTION cithela_private.calendar_capture_appointment()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE c record;
+BEGIN
+ -- Deletion or movement: cancel the old projection, even after a resource change.
+ IF TG_OP='DELETE' OR (TG_OP='UPDATE' AND (OLD.tenant_id,OLD.resource_id,OLD.id) IS DISTINCT FROM (NEW.tenant_id,NEW.resource_id,NEW.id)) THEN
+  FOR c IN SELECT id FROM cithela_private.cithela_google_calendar_connections
+   WHERE tenant_id=OLD.tenant_id AND resource_id=OLD.resource_id AND state='active' AND sync_enabled
+  LOOP
+   PERFORM cithela_private.calendar_enqueue(c.id,OLD.id,OLD.tenant_id,OLD.resource_id,'delete',NULL,NULL,'cancelled');
+  END LOOP;
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ IF TG_OP='UPDATE' AND (OLD.tenant_id,OLD.resource_id,OLD.id,OLD.starts_at,OLD.ends_at,OLD.status) IS NOT DISTINCT FROM
+ (NEW.tenant_id,NEW.resource_id,NEW.id,NEW.starts_at,NEW.ends_at,NEW.status) THEN RETURN NEW; END IF;
+ FOR c IN SELECT id FROM cithela_private.cithela_google_calendar_connections
+  WHERE tenant_id=NEW.tenant_id AND resource_id=NEW.resource_id AND state='active' AND sync_enabled
+ LOOP
+  PERFORM cithela_private.calendar_enqueue(c.id,NEW.id,NEW.tenant_id,NEW.resource_id,
+   CASE WHEN NEW.status='cancelled' THEN 'delete' ELSE 'upsert' END,
+   NEW.starts_at,NEW.ends_at,NEW.status);
+ END LOOP;
+ RETURN NEW;
+END $$;
+-- Attach only when deploying the tested migration; default sync_enabled=false.
+CREATE TRIGGER cithela_calendar_appointment_outbox AFTER INSERT OR UPDATE OR DELETE ON public.cithela_appointments
+ FOR EACH ROW EXECUTE FUNCTION cithela_private.calendar_capture_appointment();
+
+CREATE FUNCTION cithela_private.calendar_claim_job(p_actor uuid,p_tenant uuid,p_resource uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE cid uuid; c cithela_private.cithela_google_calendar_connections%rowtype;
+ j cithela_private.cithela_google_calendar_jobs%rowtype; lease uuid:=gen_random_uuid();
+BEGIN
+ cid:=cithela_private.calendar_sync_scope(p_actor,p_tenant,p_resource);
+ IF cid IS NULL THEN RETURN jsonb_build_object('ok',false,'code','owner_connection_required'); END IF;
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=cid AND state='active' AND sync_enabled FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('ok',false,'code','sync_disabled'); END IF;
+ -- Serialize per connection, including token refresh. A bounded network request
+ -- must finish well before this lease expires.
+ IF EXISTS(SELECT 1 FROM cithela_private.cithela_google_calendar_jobs WHERE connection_id=cid AND leased_until>clock_timestamp())
+ THEN RETURN jsonb_build_object('ok',false,'code','busy'); END IF;
+ SELECT * INTO j FROM cithela_private.cithela_google_calendar_jobs
+ WHERE connection_id=cid AND next_attempt_at<=clock_timestamp() AND (leased_until IS NULL OR leased_until<=clock_timestamp())
+ ORDER BY next_attempt_at,appointment_id LIMIT 1 FOR UPDATE SKIP LOCKED;
+ IF NOT FOUND THEN RETURN jsonb_build_object('ok',true,'code','empty'); END IF;
+ UPDATE cithela_private.cithela_google_calendar_jobs SET lease_id=lease,leased_until=clock_timestamp()+interval '2 minutes'
+ WHERE connection_id=cid AND appointment_id=j.appointment_id;
+ RETURN jsonb_build_object('ok',true,'code','claimed','job',jsonb_build_object(
+ 'leaseId',lease,'generation',j.generation,
+ 'connection',jsonb_build_object('id',c.id,'actorId',c.actor_id,'tenantId',c.tenant_id,'resourceId',c.resource_id,
+ 'calendarId',c.calendar_id,'sealedRefreshToken',c.sealed_refresh_token,'state','active','appCreated',true,'scope','https://www.googleapis.com/auth/calendar.app.created'),
+ 'appointment',jsonb_build_object('id',j.appointment_id,'tenant_id',j.tenant_id,'resource_id',j.resource_id,
+ 'status',CASE WHEN j.desired_operation='delete' THEN 'cancelled' ELSE j.appointment_status END,'starts_at',j.starts_at,'ends_at',j.ends_at)));
+END $$;
+CREATE FUNCTION cithela_private.calendar_confirm_job(p_actor uuid,p_connection uuid,p_appointment uuid,p_lease uuid,p_generation bigint,p_rotated text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE c cithela_private.cithela_google_calendar_connections%rowtype;
+BEGIN
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=p_connection AND actor_id=p_actor AND state='active' AND sync_enabled FOR UPDATE;
+ IF NOT FOUND OR cithela_private.calendar_sync_scope(p_actor,c.tenant_id,c.resource_id) IS DISTINCT FROM c.id THEN RETURN false; END IF;
+ IF NOT EXISTS(SELECT 1 FROM cithela_private.cithela_google_calendar_jobs WHERE connection_id=c.id AND appointment_id=p_appointment
+ AND lease_id=p_lease AND generation=p_generation AND leased_until>clock_timestamp()+interval '15 seconds') THEN RETURN false; END IF;
+ IF p_rotated IS NOT NULL THEN
+  IF length(p_rotated)>12000 OR p_rotated !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' THEN RETURN false; END IF;
+  UPDATE cithela_private.cithela_google_calendar_connections SET sealed_refresh_token=p_rotated,updated_at=now() WHERE id=c.id;
+ END IF;
+ RETURN true;
+END $$;
+CREATE FUNCTION cithela_private.calendar_finish_job(p_actor uuid,p_connection uuid,p_appointment uuid,p_lease uuid,p_generation bigint,p_ok boolean,p_retry boolean,p_code text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE c cithela_private.cithela_google_calendar_connections%rowtype; j cithela_private.cithela_google_calendar_jobs%rowtype;
+BEGIN
+ SELECT * INTO c FROM cithela_private.cithela_google_calendar_connections WHERE id=p_connection AND actor_id=p_actor FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO j FROM cithela_private.cithela_google_calendar_jobs WHERE connection_id=c.id AND appointment_id=p_appointment AND lease_id=p_lease FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF j.generation<>p_generation THEN
+  UPDATE cithela_private.cithela_google_calendar_jobs SET lease_id=NULL,leased_until=NULL WHERE connection_id=c.id AND appointment_id=p_appointment;
+  RETURN false;
+ END IF;
+ IF j.leased_until<=clock_timestamp() OR c.state<>'active' OR NOT c.sync_enabled THEN RETURN false; END IF;
+ IF p_ok IS TRUE AND p_code IN ('created','updated','deleted','already_absent') THEN
+  DELETE FROM cithela_private.cithela_google_calendar_jobs WHERE connection_id=c.id AND appointment_id=p_appointment;
+  UPDATE cithela_private.cithela_google_calendar_connections SET last_synced_at=now() WHERE id=c.id;
+  RETURN true;
+ END IF;
+ UPDATE cithela_private.cithela_google_calendar_jobs SET lease_id=NULL,leased_until=NULL,attempts=j.attempts+1,
+ last_error=CASE WHEN p_code ~ '^[a-z_]{1,80}$' THEN p_code ELSE 'worker_review' END,
+ next_attempt_at=CASE WHEN p_retry IS TRUE AND j.attempts<5 THEN now()+make_interval(secs=>least(900,30*(2^j.attempts)::int)) ELSE 'infinity'::timestamptz END
+ WHERE connection_id=c.id AND appointment_id=p_appointment;
+ IF p_code IN ('authorization_expired','calendar_scope_review') THEN
+  UPDATE cithela_private.cithela_google_calendar_connections SET state='review',sync_enabled=false,updated_at=now() WHERE id=c.id;
+ END IF;
+ RETURN true;
+END $$;
+CREATE FUNCTION public.cithela_calendar_sync_enable(p_actor uuid,p_tenant uuid,p_resource uuid) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_sync_enable(p_actor,p_tenant,p_resource); $$;
+CREATE FUNCTION public.cithela_calendar_claim_job(p_actor uuid,p_tenant uuid,p_resource uuid) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_claim_job(p_actor,p_tenant,p_resource); $$;
+CREATE FUNCTION public.cithela_calendar_confirm_job(p_actor uuid,p_connection uuid,p_appointment uuid,p_lease uuid,p_generation bigint,p_rotated text) RETURNS boolean LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_confirm_job(p_actor,p_connection,p_appointment,p_lease,p_generation,p_rotated); $$;
+CREATE FUNCTION public.cithela_calendar_finish_job(p_actor uuid,p_connection uuid,p_appointment uuid,p_lease uuid,p_generation bigint,p_ok boolean,p_retry boolean,p_code text) RETURNS boolean LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ SELECT cithela_private.calendar_finish_job(p_actor,p_connection,p_appointment,p_lease,p_generation,p_ok,p_retry,p_code); $$;
+REVOKE ALL ON FUNCTION cithela_private.calendar_sync_scope(uuid,uuid,uuid),cithela_private.calendar_capture_appointment(),
+ cithela_private.calendar_sync_enable(uuid,uuid,uuid),public.cithela_calendar_sync_enable(uuid,uuid,uuid),
+ cithela_private.calendar_claim_job(uuid,uuid,uuid),public.cithela_calendar_claim_job(uuid,uuid,uuid),
+ cithela_private.calendar_confirm_job(uuid,uuid,uuid,uuid,bigint,text),public.cithela_calendar_confirm_job(uuid,uuid,uuid,uuid,bigint,text),
+ cithela_private.calendar_finish_job(uuid,uuid,uuid,uuid,bigint,boolean,boolean,text),public.cithela_calendar_finish_job(uuid,uuid,uuid,uuid,bigint,boolean,boolean,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION cithela_private.calendar_sync_enable(uuid,uuid,uuid),public.cithela_calendar_sync_enable(uuid,uuid,uuid),
+ cithela_private.calendar_claim_job(uuid,uuid,uuid),public.cithela_calendar_claim_job(uuid,uuid,uuid),
+ cithela_private.calendar_confirm_job(uuid,uuid,uuid,uuid,bigint,text),public.cithela_calendar_confirm_job(uuid,uuid,uuid,uuid,bigint,text),
+ cithela_private.calendar_finish_job(uuid,uuid,uuid,uuid,bigint,boolean,boolean,text),public.cithela_calendar_finish_job(uuid,uuid,uuid,uuid,bigint,boolean,boolean,text)
+ TO service_role;
+
 COMMIT;
