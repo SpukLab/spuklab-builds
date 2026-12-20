@@ -276,3 +276,17 @@ test('professional selects confirmation policy with automatic default for new se
  assert.match(sql,/NOT coalesce\(\(v_out->>'replayed'\)::boolean,false\)/);
  assert.match(sql,/SECURITY INVOKER/);
 });
+
+test('settings compare saved values and show persistent save state',()=>{
+ const html=read('compartir.html'),start=html.indexOf('function bookingSettingsChanged('),end=html.indexOf('function draftSettings(',start);
+ const changed=new Function(html.slice(start,end)+';return bookingSettingsChanged')();
+ const saved={slug:'example',locale:'es',enabled:true,confirmation_mode:'automatic'};
+ assert.equal(changed(saved,{...saved}),false);
+ for(const draft of [{slug:'other'},{locale:'en'},{enabled:false},{confirmation_mode:'manual'}])assert.equal(changed(saved,{...saved,...draft}),true);
+ assert.match(html,/renderSaveState\('saving'\)/);
+ assert.match(html,/renderSaveState\('saved'\)/);
+ assert.match(html,/renderSaveState\('error'\)/);
+ assert.match(html,/✓ Cambios guardados/);
+ assert.match(html,/Tenés cambios sin guardar/);
+ assert.match(html,/if\(!bookingSettingsChanged\(settings,draftSettings\(\)\)\)\{showUnsavedSettings\(\);return\}/);
+});
