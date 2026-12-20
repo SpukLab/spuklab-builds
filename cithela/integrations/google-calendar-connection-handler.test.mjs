@@ -11,7 +11,7 @@ const req=(body,origin='https://spuklab.github.io',jwt='test')=>new Request('htt
 const start={action:'start',tenantId:tenant,resourceId:resource,confirmed:true};
 const fixture=()=>{
  const calls=[],provider=[];let saved,consumed=false,phase=[];
- const deps={enabled:true,allowedActor:actor,settings:{clientId:'test.apps.googleusercontent.com',clientSecret:'test-secret-only'},encryptionKey:key,user:async()=>({id:actor,emailConfirmed:true}),
+ const deps={enabled:true,allowedActor:actor,allowedTenant:tenant,allowedResource:resource,settings:{clientId:'test.apps.googleusercontent.com',clientSecret:'test-secret-only'},encryptionKey:key,user:async()=>({id:actor,emailConfirmed:true}),
   rpc:async(name,p)=>{calls.push({name,p});
    if(name==='cithela_calendar_begin'){saved=p;return {ok:true}}
    if(name==='cithela_calendar_status')return {ok:true,resources:[{tenantId:tenant,resourceId:resource,tenantName:'Demo',resourceName:'Agenda',state:'not_connected',sealedRefreshToken:'never-expose'}]};
@@ -73,4 +73,32 @@ test('settings return strips fragment before auth SDK, requires same tab and exp
  assert.match(html,/sessionStorage\.setItem\('cithela-calendar-pending-v1'/);
  assert.doesNotMatch(html,/sessionStorage\.setItem\([^;\n]*calendarCode/);
  assert.match(html,/calendarConnectionCommand\(\{action:'complete'/);
+});
+
+test('supervised sync requires explicit resource gate and exposes no queue tokens',async()=>{
+ const f=fixture(),enable={action:'enable_sync',tenantId:tenant,resourceId:resource,confirmed:true};
+ assert.equal((await handle(req(enable),f.deps)).status,403);
+ const rpc=f.deps.rpc;
+ f.deps.syncEnabled=true;
+ f.deps.rpc=async(n,p)=>n==='cithela_calendar_sync_enable'?{ok:true}:n==='cithela_calendar_claim_job'?{ok:true,code:'empty'}:rpc(n,p);
+ assert.equal((await handle(req({...enable,resourceId:other}),f.deps)).status,403);
+ assert.equal((await handle(req(enable),f.deps)).status,200);
+ const r=await handle(req({action:'sync_once',tenantId:tenant,resourceId:resource}),f.deps);
+ assert.deepEqual(await r.json(),{ok:true,code:'queue_empty'});
+ assert.equal(f.provider.length,0);
+});
+test('disconnect never exposes encrypted token or deletes user calendar',async()=>{
+ const f=fixture(),r=await handle(req(start),f.deps);
+ const u=new URL((await r.json()).authorizationUrl);
+ await handle(req({action:'complete',state:u.searchParams.get('state'),code:'test-code'}),f.deps);
+ const begin=f.calls.find(x=>x.name==='cithela_calendar_begin').p,token=f.calls.find(x=>x.p.p_phase==='token').p.p_token;
+ let finished=false;
+ f.deps.rpc=async(n,p)=>{
+  if(n==='cithela_calendar_disconnect_prepare')return {ok:true,code:'revocation_ready',actorId:actor,tenantId:tenant,resourceId:resource,connectionId:begin.p_connection,sealedRefreshToken:token};
+  if(n==='cithela_calendar_disconnect_finish'){assert.equal(p.p_token,token);finished=true;return true}
+  throw Error('unexpected RPC')
+ };
+ f.deps.request=async(url,o)=>{assert.equal(url,'https://oauth2.googleapis.com/revoke');assert.equal(o.method,'POST');return {ok:true,status:200}};
+ const result=await handle(req({action:'disconnect',tenantId:tenant,resourceId:resource,confirmed:true}),f.deps);
+ assert.deepEqual(await result.json(),{ok:true,code:'calendar_disconnected'});assert.equal(finished,true)
 });
