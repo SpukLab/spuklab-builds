@@ -17,7 +17,7 @@ Deno.serve(async(req:Request)=>{
   async request(url:string,options:RequestInit){
    const u=new URL(url);
    const calendarEvent=u.origin==='https://www.googleapis.com'&&/^\/calendar\/v3\/calendars\/[A-Za-z0-9._%+-]+\/events(?:\/[a-v0-9]{5,1024})?$/.test(u.pathname)&&(!u.search||u.search==='?sendUpdates=none');
-   if(!['https://oauth2.googleapis.com/token','https://www.googleapis.com/calendar/v3/calendars'].includes(url)&&!calendarEvent)throw Error('invalid_endpoint');
+   if(!['https://oauth2.googleapis.com/token','https://oauth2.googleapis.com/revoke','https://www.googleapis.com/calendar/v3/calendars'].includes(url)&&!calendarEvent)throw Error('invalid_endpoint');
    return fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)});
   }
  });
