@@ -12,7 +12,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const ACTIONS=new Set(['read','create_price','choose_price',
   'grant_free','extend_free','revoke_free','set_retention',
   'booking_read','booking_save','booking_timezone',
-  'modules_read','modules_set','partners_list','partners_invite','partners_revoke']);
+  'modules_read','modules_set','partners_list','partners_invite','partners_revoke','partner_commissions_list','partner_commissions_record','partner_commissions_settle','partner_commissions_reverse']);
 const send=(status,code,extra={})=>Response.json({ok:status===200,code,...extra},
   {status,headers:HEADERS});
 
@@ -60,6 +60,10 @@ export async function handleCithelaCommercialAdmin(request,settings) {
   booking_save:['tenant_id','slug','locale','enabled'],
   booking_timezone:['tenant_id','timezone'],
   partners_list:[],partners_invite:['name'],partners_revoke:['partner_id'],
+  partner_commissions_list:[],
+  partner_commissions_record:['tenant_id','amount_minor','billing_month','received_on','receipt_ref','confirmed'],
+  partner_commissions_settle:['partner_id','expected_minor','ids','settlement_ref','confirmed'],
+  partner_commissions_reverse:['id','reason'],
   modules_read:[],
   modules_set:['tenant_id','code','state','expires_at','quoted_minor',
     'quoted_currency','note','expected_version']
@@ -68,6 +72,12 @@ export async function handleCithelaCommercialAdmin(request,settings) {
     return send(400,'unexpected_field');
  if(input.action==='partners_invite'&&(typeof input.payload.name!=='string'||!input.payload.name.trim()||input.payload.name.trim().length>120))return send(400,'invalid_name');
  if(input.action==='partners_revoke'&&!UUID.test(input.payload.partner_id||''))return send(400,'invalid_partner');
+ const p=input.payload;
+ const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v);
+ const positive=v=>Number.isSafeInteger(v)&&v>0;
+ if(input.action==='partner_commissions_record'&&(!UUID.test(p.tenant_id||'')||!positive(p.amount_minor)||!date(p.billing_month)||!date(p.received_on)||typeof p.receipt_ref!=='string'||!p.receipt_ref.trim()||p.confirmed!==true))return send(400,'invalid_receipt');
+ if(input.action==='partner_commissions_settle'&&(!UUID.test(p.partner_id||'')||!positive(p.expected_minor)||!Array.isArray(p.ids)||p.ids.length<1||p.ids.length>80||new Set(p.ids).size!==p.ids.length||!p.ids.every(id=>typeof id==='string'&&UUID.test(id))||typeof p.settlement_ref!=='string'||p.settlement_ref.trim().length<3||p.confirmed!==true))return send(400,'invalid_settlement');
+ if(input.action==='partner_commissions_reverse'&&(!UUID.test(p.id||'')||typeof p.reason!=='string'||p.reason.trim().length<3))return send(400,'invalid_reversal');
  try{
    const response=await settings.execute(user.id,input.action,input.payload);
    if(!response || typeof response.code!=='string' || typeof response.ok!=='boolean')
