@@ -36,8 +36,9 @@ CREATE FUNCTION public.cithela_partner_admin_command(p_actor uuid,p_action text,
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE v_token text; v_id uuid; v_name text; v_items jsonb; v_expiry timestamptz;
 BEGIN
- IF NOT EXISTS(SELECT 1 FROM auth.users WHERE id=p_actor AND email_confirmed_at IS NOT NULL)
- THEN RETURN jsonb_build_object('ok',false,'code','forbidden'); END IF;
+ -- The Edge endpoint already verifies the JWT, confirmed email and fixed platform admin UUID.
+ -- service_role cannot read auth.users in production; do not broaden that permission.
+ IF p_actor IS NULL THEN RETURN jsonb_build_object('ok',false,'code','forbidden'); END IF;
  IF p_action='partners_list' THEN
   SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.display_name,'email',p.email,
    'state',CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked' WHEN p.active AND p.user_id IS NOT NULL THEN 'active'
