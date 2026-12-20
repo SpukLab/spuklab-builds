@@ -18,3 +18,10 @@ https://www.mercadopago.com.ar/developers/es/docs/subscriptions/subscription-not
 https://www.mercadopago.com.ar/developers/es/docs/subscriptions/subscription-management
 ## No se cambia producción
 No se ejecuta SQL, no se crean suscripciones, ni se publican precios, ni se habilitan cargos o liquidaciones.
+
+## Registro persistente de revisión (segunda entrega)
+- `sql-review/billing-review-ledger-20261220.sql` incorpora un registro privado de múltiples períodos sin quitar la restricción del ledger piloto. Solo el servidor puede registrar evidencia; el RPC exige coincidencia de contrato, moneda, importe, pagador, suscripción y evento firmado almacenado, además de una consulta fresca al proveedor realizada por el servidor. No es un sustituto de la verificación externa: el adaptador aún debe implementarse.
+- Un registro concurrente del mismo pago se deduplica. Períodos faltantes, superpuestos, evidencia vencida y conflictos de identidad quedan para revisión. Una devolución marca el período como revisión permanente; no se reasigna la comisión a un cuarto mes.
+- La vista privada de candidatos limita la comisión al 30% de las primeras tres mensualidades del primer establecimiento referido elegible; muestra candidatos únicamente con evidencia fresca. No crea saldo exigible, comisión pagada, deuda ni liquidación. Los cambios a la política comercial y base bruta requieren aprobación antes de publicar.
+- `test-db/billing-review-ledger.test.mjs` prueba PostgreSQL aislado con estructura productiva relevante simulada, concurrencia, permisos, baseline piloto, cuatro mensualidades, devolución y preservación del entitlement original. No es una prueba contra Mercado Pago real.
+- Pendiente: adaptar el conciliador productivo (hoy limitado por scope de piloto y un solo intent en snapshot), obtener el período de cada factura sin inferirlo de next_payment_date global, conciliar reversiones, habilitar historial completo y probar integración antes de cualquier migración productiva. Después definir transición del ledger de revisión a activación real y liquidaciones administrativas.
