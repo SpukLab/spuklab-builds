@@ -4,7 +4,7 @@ import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
-const fixture="\nCREATE ROLE anon; CREATE ROLE authenticated;\nCREATE SCHEMA auth; CREATE SCHEMA cithela_private;\nGRANT USAGE ON SCHEMA auth,cithela_private TO authenticated;\nCREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;\nCREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz);\nCREATE TABLE public.cithela_tenants(id uuid PRIMARY KEY,display_name text);\nCREATE TABLE public.cithela_tenant_memberships(tenant_id uuid,user_id uuid,role text);\nCREATE TABLE cithela_private.cithela_selfservice_admissions(user_id uuid PRIMARY KEY,accepted_at timestamptz);\nCREATE TABLE cithela_private.cithela_commercial_entitlements(tenant_id uuid PRIMARY KEY,owner_user_id uuid,status text,trial_ends_at timestamptz,created_at timestamptz DEFAULT now());\nCREATE TABLE cithela_private.cithela_onboarding_grants(user_id uuid PRIMARY KEY);\n";
+const fixture="\nCREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;\nCREATE SCHEMA auth; CREATE SCHEMA cithela_private;\nGRANT USAGE ON SCHEMA auth,cithela_private TO authenticated;\nCREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;\nCREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz);\nGRANT USAGE ON SCHEMA auth TO service_role; GRANT SELECT ON auth.users TO service_role;\nCREATE TABLE public.cithela_tenants(id uuid PRIMARY KEY,display_name text);\nCREATE TABLE public.cithela_tenant_memberships(tenant_id uuid,user_id uuid,role text);\nCREATE TABLE cithela_private.cithela_selfservice_admissions(user_id uuid PRIMARY KEY,accepted_at timestamptz);\nCREATE TABLE cithela_private.cithela_commercial_entitlements(tenant_id uuid PRIMARY KEY,owner_user_id uuid,status text,trial_ends_at timestamptz,created_at timestamptz DEFAULT now());\nCREATE TABLE cithela_private.cithela_onboarding_grants(user_id uuid PRIMARY KEY);\n";
 const migration=readFileSync(new URL('../sql-review/partners-pilot-v1.sql',import.meta.url),'utf8');
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 test('partner identities, opt-in, isolation and immutable attribution',{timeout:60000},async()=>{
@@ -36,5 +36,23 @@ test('partner identities, opt-in, isolation and immutable attribution',{timeout:
  await admin.query("INSERT INTO cithela_private.cithela_commercial_entitlements(tenant_id,owner_user_id,status,trial_ends_at) VALUES($1,$2,'trialing',now()+interval '15 days')",[tenant,client]);
  await who(seller);d=await dashboard();assert.equal(d.referrals[0].business,'Example business');assert.equal(d.referrals[0].state,'trialing');assert.equal(Object.hasOwn(d.referrals[0],'email'),false);assert.equal(Object.hasOwn(d.referrals[0],'owner_user_id'),false);
  await admin.query('UPDATE cithela_private.cithela_partners SET active=false WHERE referral_code=$1',[code]);assert.equal((await dashboard()).code,'not_authorized');
+ const issue=async(name)=>(await admin.query("SELECT public.cithela_partner_admin_command($1,'partners_invite',jsonb_build_object('name',$2::text)) out",[seller,name])).rows[0].out;
+ const accept=async(token)=>(await c.query('SELECT public.cithela_partner_accept_invitation($1) out',[token])).rows[0].out;
+ assert.equal((await admin.query("SELECT has_function_privilege('authenticated','public.cithela_partner_admin_command(uuid,text,jsonb)','execute') ok")).rows[0].ok,false);
+ await admin.query('SET ROLE service_role');
+ const inv=await issue('Christopher');assert.equal(inv.code,'partner_invited');assert.match(inv.invitation_code,/^[a-f0-9]{64}$/);
+ const exp=await issue('Expired');const revoked=await issue('Revoked');
+ const list=(await admin.query("SELECT public.cithela_partner_admin_command($1,'partners_list','{}') out",[seller])).rows[0].out;
+ assert.ok(list.items.some(x=>x.name==='Christopher'&&x.state==='invited'&&x.email===null));assert.ok(!JSON.stringify(list).includes(inv.invitation_code));
+ const revokeId=list.items.find(x=>x.name==='Revoked').id;
+ assert.equal((await admin.query("SELECT public.cithela_partner_admin_command($1,'partners_revoke',jsonb_build_object('partner_id',$2::uuid)) out",[seller,revokeId])).rows[0].out.code,'partner_revoked');
+ await admin.query('RESET ROLE');
+ await admin.query("UPDATE cithela_private.cithela_partner_invitations SET expires_at=now()-interval '1 second' WHERE token_hash=sha256(convert_to($1,'UTF8'))",[exp.invitation_code]);
+ await who(unverified);assert.equal((await accept(inv.invitation_code)).code,'email_unverified');
+ await who(unknown);assert.equal((await accept(exp.invitation_code)).code,'invalid_invitation');assert.equal((await accept(revoked.invitation_code)).code,'invalid_invitation');
+ assert.equal((await accept(inv.invitation_code)).code,'partner_activated');const active=await dashboard();assert.equal(active.name,'Christopher');
+ await who(existing);assert.equal((await accept(inv.invitation_code)).code,'invalid_invitation');assert.equal((await dashboard()).code,'not_authorized');
+ await admin.query("UPDATE auth.users SET email='changed@example.invalid' WHERE id=$1",[unknown]);await who(unknown);assert.equal((await dashboard()).referral_code,active.referral_code);
+
  }finally{clearInterval(keepalive);for(const x of [admin,c])if(x)await x.end().catch(()=>{});if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
