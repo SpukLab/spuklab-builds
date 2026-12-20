@@ -405,3 +405,12 @@ test('agenda keeps upcoming turn list prominent; secondary operations and calend
  assert.match(html,/const calendar=\$\('agenda-weekly-details'\);if\(calendar\)calendar\.open=true/);
  assert.match(html,/const shareAllowed=active&&\['owner','admin','operator'\]/);
 });
+
+test('online booking settings have a direct owner/admin entry and task-oriented labels',()=>{
+ const cfg=slice('id="p-medico-config"','<div class="byline">');
+ assert.match(cfg,/id="cfg-booking-settings-link"[^>]*hidden/);
+ assert.match(cfg,/Reservas online/);
+ for(const name of ['Ausencias y vacaciones','Servicios y precios','Recordatorios de turnos','Clientes y funciones adicionales','Nombre, logo y colores','Mi cuenta y acceso'])assert.ok(cfg.includes(name));
+ assert.match(html,/const canManage=allowed&&\['owner','admin'\]\.includes\(s\.membership\?\.role\);cfgLink\.hidden=!canManage/);
+ assert.match(html,/qr\.textContent=\['owner','admin'\]\.includes\(s\.membership\?\.role\)\?'QR y ajustes':'Ver QR'/);
+});
