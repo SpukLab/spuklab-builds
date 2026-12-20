@@ -294,3 +294,13 @@ test('commercial admin gives explicit courtesy validation and tenant-wide bookin
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
  assert.equal(ids.length,new Set(ids).size);
 });
+
+test('only verified platform administrator can issue or revoke seller invitations',async()=>{
+ const {settings,commands}=options();
+ const out=await parse(await handleCithelaCommercialAdmin(req('partners_invite',{name:'Christopher'}),settings));
+ assert.equal(out.status,200);assert.deepEqual(commands,[{actor:admin,action:'partners_invite',payload:{name:'Christopher'}}]);
+ assert.equal((await parse(await handleCithelaCommercialAdmin(req('partners_invite',{name:'Christopher',email:'other@example.invalid'}),settings))).status,400);
+ assert.equal((await parse(await handleCithelaCommercialAdmin(req('partners_revoke',{partner_id:'invalid'}),settings))).status,400);
+ assert.equal((await parse(await handleCithelaCommercialAdmin(req('partners_invite',{name:'Christopher'}),options({resolveUser:async()=>({id:other,emailConfirmed:true})}).settings))).status,403);
+ assert.equal(commands.length,1);
+});

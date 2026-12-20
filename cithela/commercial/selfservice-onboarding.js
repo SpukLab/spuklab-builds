@@ -8,7 +8,11 @@
  if(!client){$('availability').textContent='No se pudo cargar el acceso seguro. Volvé a cargar la página.';return}
  window.CithelaAuthCaptcha.wrap(client);
  let available=null,session=null,resumeCode=null,busy=false,googleAvailable=false;
- const testMode=new URLSearchParams(window.location.search).get('prueba')==='1';
+ const query=new URLSearchParams(window.location.search);
+ const testMode=query.get('prueba')==='1';
+ const candidate=query.get('ref')||'';
+ const partnerRef=!testMode&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate)?candidate.toLowerCase():null;
+ const accountRedirect=BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':partnerRef?'?ref='+encodeURIComponent(partnerRef):'');
  let testRegistration=false,checkSerial=0,resumeSerial=0,identityRevision=0;
  let checking=true,availabilityCode=null;
  const identity=()=>session?.user?.id||session?.user?.email||null;
@@ -34,6 +38,8 @@
   if(busy||verified)for(const id of ['password','confirm'])setPasswordVisibility(id,false);
   $('account-card').hidden=verified;$('connected').hidden=!verified;$('register').hidden=verified;
   $('trial-terms').hidden=!!resumeCode;
+  $('partner-consent').hidden=!partnerRef||!verified||!!resumeCode;
+  $('accept-partner').disabled=busy;
   $('connected-title').textContent=resumeCode==='workspace_exists'?'Tu agenda está disponible':resumeCode==='grant_ready'?'Tu prueba está autorizada':'2. Comenzar prueba';
   for(const [id,current] of [['progress-account',!verified],['progress-trial',verified]]){
    const step=$(id);if(current)step.setAttribute('aria-current','step');else step.removeAttribute('aria-current');
@@ -106,7 +112,7 @@
   if(busy||!googleAvailable||session||(!available&&!testRegistration))return;
   busy=true;render();message('Conectando con Google…');
   try{
-   const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':'')}});
+   const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:accountRedirect}});
    if(error)throw error;
   }catch{busy=false;render();message('No pudimos ingresar con Google. Reintentá o continuá con tu correo.')}
  });
@@ -118,7 +124,7 @@
   if(!validatePassword())return message('Las contraseñas deben coincidir y tener al menos 8 caracteres.');
   busy=true;render();message('Preparando el correo de confirmación…');
   try{
-   const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':'')}});
+   const {data,error}=await client.auth.signUp({email,password,options:{emailRedirectTo:accountRedirect}});
    if(error)throw error;
    session=data?.session||null;
    message(session?'Revisando tu cuenta…':'Revisá tu correo y abrí el enlace de confirmación. Después volvé aquí e ingresá si hace falta. No solicites varios correos seguidos.');
@@ -153,6 +159,12 @@
   try{
    const captchaToken=await window.CithelaAuthCaptcha.token(offer.sitekey,'cithela-admission');
    if(!sameAccount()||available!==offer||!$('accept-terms').checked)return;
+   if(partnerRef&&$('accept-partner').checked){
+    const {data:claim,error}=await client.rpc('cithela_partner_claim',{p_code:partnerRef,p_consent:'partner-v1'});
+    if(!sameAccount())return;
+    if(error||!claim?.ok)throw Error('No pudimos registrar la recomendación del vendedor. Reintentá o desmarcá la opción para continuar sin vincularla.');
+   }
+   if(!sameAccount()||available!==offer||!$('accept-terms').checked)return;
    const data=await invoke('admit',{terms_version:offer.terms_version,captchaToken});
    if(!sameAccount())return;
    if(!['grant_ready','workspace_exists'].includes(data.code))throw Error('Respuesta no reconocida.');
@@ -163,14 +175,14 @@
  $('continue').addEventListener('click',()=>{if(resumeCode)window.location.assign(BASE+(resumeCode==='grant_ready'?'?pilotTenant=1':''))});
  $('switch').addEventListener('click',async()=>{
   const {error}=await client.auth.signOut({scope:'local'});if(error)return message('No se pudo cerrar la sesión. Intentá nuevamente.');
-  identityRevision++;checkSerial++;resumeSerial++;session=null;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
+  identityRevision++;checkSerial++;resumeSerial++;session=null;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;$('accept-partner').checked=false;$('password').value='';$('confirm').value='';await check();message('Sesión cerrada. Ingresá con tu cuenta.');
  });
  $('retry').addEventListener('click',()=>{if(!busy){check();checkGoogle()}});
  client.auth.onAuthStateChange((_event,newSession)=>{
   const before=session?.user?.id||session?.user?.email||null;
   const after=newSession?.user?.id||newSession?.user?.email||null;
   session=newSession;
-  if(before!==after){identityRevision++;checkSerial++;resumeSerial++;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;}
+  if(before!==after){identityRevision++;checkSerial++;resumeSerial++;resumeCode=null;available=null;testRegistration=false;$('accept-terms').checked=false;$('accept-partner').checked=false;}
   render();setTimeout(()=>before!==after?check():resume(),0);
  });
  const initialRevision=identityRevision;
