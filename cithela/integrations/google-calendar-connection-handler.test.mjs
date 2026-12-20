@@ -65,7 +65,9 @@ test('ambiguous provider creation moves to review, no repeat or fake success',as
 });
 test('settings return strips fragment before auth SDK, requires same tab and explicit confirmation',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.ok(html.indexOf('window.CithelaCalendarReturn=')<html.indexOf('commercial/auth-captcha.js'));
+ const callback=readFileSync(new URL('./google-calendar-return.js',import.meta.url),'utf8');
+ assert.match(callback,/history\.replaceState/);assert.match(callback,/window\.CithelaCalendarReturn=/);
+ assert.ok(html.indexOf('integrations/google-calendar-return.js')>=0&&html.indexOf('integrations/google-calendar-return.js')<html.indexOf('commercial/auth-captcha.js'));
  assert.match(html,/id="cfg-section-calendar"/);assert.match(html,/id="calendar-complete"/);
  assert.match(html,/expected\?\.state!==p\.state\|\|expected\.key!==calendarUiKey/);
  assert.match(html,/sessionStorage\.setItem\('cithela-calendar-pending-v1'/);
