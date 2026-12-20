@@ -589,6 +589,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 
 <link rel="icon" type="image/png" sizes="32x32" href="./brand/cithela-favicon-32.png?v=20261110-final">
 <link rel="manifest" href="./brand/cithela.webmanifest?v=20261110-final">
+<script src="./integrations/google-calendar-return.js?v=20261220"></script>
 <script src="./commercial/auth-captcha.js?v=20261116-captcha-retry"></script>
 <script src="./availability/ranges.js?v=20261123-fix1"></script>
 <script src="./availability/block-groups.js?v=20261123"></script>
@@ -666,7 +667,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 .patient-header-actions{display:flex;align-items:center;gap:9px;flex:none}
 @media(max-width:420px){#screen-patient-cloud nav .pill{display:none}.patient-header-actions{gap:5px}.cithela-patient-locale button{min-width:31px}}
 </style>
-<script src="./ui-locale.js?v=20261219-settings-clarity"></script>
+<script src="./ui-locale.js?v=20261220-calendar"></script>
 </head>
 <body>
 
@@ -1236,6 +1237,17 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
     </div>
 
     </details>
+<h2 class="settings-group-title" id="cfg-integrations-heading" hidden>Integraciones</h2>
+<details class="cithela-config-group" id="cfg-section-calendar" hidden>
+ <summary>Google Calendar<span aria-hidden="true">⌄</span></summary>
+ <div class="form-card" style="margin-bottom:14px;">
+  <p class="contact-note">Conectá un calendario independiente para CITHELA. Solo se sincronizarán horarios y el título genérico del turno, sin datos personales ni clínicos. No se consultará tu calendario personal.</p>
+  <p class="contact-note" id="calendar-connection-note" role="status" aria-live="polite">Integración en prueba piloto.</p>
+  <button class="btn-main soft" type="button" onclick="loadCalendarConnections()">Consultar conexión</button>
+  <div id="calendar-connection-list" style="margin-top:10px;"></div>
+  <button class="btn-main" type="button" id="calendar-complete" hidden onclick="completeCalendarConnection()">Confirmar conexión de Google</button>
+ </div>
+</details>
     <h2 class="settings-group-title">Establecimiento</h2>
 <details class="cithela-config-group" id="cfg-section-business">
       <summary>Configuración del modo local (sin sincronización)<span aria-hidden="true">⌄</span></summary>
@@ -2327,6 +2339,16 @@ const CithelaCloud=(()=>{
     if(error||!data?.ok||state.tenant?.id!==tenantId||state.session?.user?.id!==userId)throw Error('request_failed');
     return data;
   }
+  async function calendarConnectionCommand(input){
+    const tenantId=state.tenant?.id,userId=state.session?.user?.id;
+    if(!tenantId||!userId||state.membership?.role!=='owner')throw Error('owner_required');
+    const c=await getClient();
+    if(state.tenant?.id!==tenantId||state.session?.user?.id!==userId)throw Error('session_changed');
+    const {data,error}=await c.functions.invoke('cithela-google-calendar',{body:input});
+    if(state.tenant?.id!==tenantId||state.session?.user?.id!==userId)throw Error('session_changed');
+    if(error||!data?.ok)throw Error('calendar_unavailable');
+    return data;
+  }
   async function professionalPackages(){
     if(!state.session||!state.tenant?.id)throw Error('No hay establecimiento profesional activo.');
     const tenantId=state.tenant.id;
@@ -2829,7 +2851,7 @@ const CithelaCloud=(()=>{
     return snapshot();
   }
 
-  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,requestHealthModule,signInGoogle,state:snapshot});
+  return Object.freeze({init,refresh,signIn,signUp,resetProfessionalPassword,updateProfessionalPassword,sendMagicLink,sendPatientMagicLink,sendPatientWhatsAppOtp,verifyPatientPhoneOtp,sendLinkedPatientPhoneOtp,verifyLinkedPatientPhoneOtp,enrollExistingPatientPhone,confirmExistingPatientPhone,bookingInviteStatus,issueBookingInvite,issuePatientPhoneInvite,issuePatientInvite,redeemPatientInvite,patientPortal,patientCommand,patientRescheduleSlots,patientBookingCatalog,patientBookingSlots,patientBookingCreate,publicBookingConfig,professionalBookingShare,professionalPackages,savePersonTerm,signOut,bootstrap,availability,serviceCatalogCommand,depositCommand,tenantPaymentConfigUpdate,uploadBrandLogo,removeBrandLogo,tenantBrandingUpdate,tenantNameUpdate,setWorkingHours,whatsappReview,whatsappSend,blockCommand,resolvePerson,reservation,personHistory,updatePersonProfile,patientUpdateSharedNote,exportSnapshot,professionalQuoteAccess,requestHealthModule,signInGoogle,calendarConnectionCommand,state:snapshot});
 })();
 window.CithelaCloud=CithelaCloud;
 
@@ -4809,9 +4831,97 @@ async function saveProfessionalPersonTerm(){
     renderProfessionalPersonTerm(professionalCloudReady(),s.tenant,s.membership?.role);
   }
 }
+let calendarUiSerial=0,calendarUiKey='',calendarUiBusy=false;
+function renderCalendarIntegration(active,s){
+ const panel=$('cfg-section-calendar'),heading=$('cfg-integrations-heading');
+ if(!panel||!heading)return;
+ const visible=!!(active&&s?.tenant?.id&&s.userId&&s.membership?.role==='owner');
+ const key=visible?s.userId+'|'+s.tenant.id:'';
+ if(key!==calendarUiKey){calendarUiKey=key;calendarUiSerial++;calendarUiBusy=false;$('calendar-connection-list').replaceChildren();$('calendar-connection-note').textContent='Integración en prueba piloto.';if(!visible)panel.open=false}
+ panel.hidden=heading.hidden=!visible;
+ const pending=window.CithelaCalendarReturn;
+ $('calendar-complete').hidden=!(visible&&pending&&!pending.denied&&pending.state&&pending.code);
+ if(visible&&pending?.denied){$('calendar-connection-note').textContent='No se autorizó Google. Podés volver a intentar cuando venza la solicitud anterior.';delete window.CithelaCalendarReturn}
+ if(visible&&pending&&!pending.denied&&pending.state&&pending.code){$('calendar-connection-note').textContent='Volviste de Google. Confirmá la conexión desde tu cuenta profesional.'}
+}
+async function loadCalendarConnections(){
+ if(calendarUiBusy||!calendarUiKey)return;
+ const serial=++calendarUiSerial,key=calendarUiKey;calendarUiBusy=true;
+ const note=$('calendar-connection-note'),list=$('calendar-connection-list');
+ note.textContent='Consultando conexión…';
+ try{
+  const data=await CithelaCloud.calendarConnectionCommand({action:'status'});
+  if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+  list.replaceChildren();
+  const tenant=CithelaCloud.state().tenant?.id;
+  const labels={not_connected:'Sin conectar',authorizing:'Autorización pendiente (hasta 10 minutos)',provisioning:'Creación en revisión',active:'Cuenta vinculada; sincronización aún no activa',review:'Requiere revisión',disconnected:'Desconectado'};
+  for(const row of data.resources||[]){
+   if(row.tenantId!==tenant)continue;
+   const card=document.createElement('div'),p=document.createElement('p');
+   p.textContent=row.resourceName+' · '+(row.state==='active'&&row.syncEnabled?'Sincronización supervisada habilitada':labels[row.state]||'Estado no disponible');card.append(p);
+   if(row.state==='not_connected'||row.state==='authorizing'){
+    const b=document.createElement('button');b.type='button';b.className='btn-main soft';b.textContent='Conectar con Google';b.addEventListener('click',()=>startCalendarConnection(row));card.append(b)
+   }
+   const action=(label,name,confirmText)=>{const b=document.createElement('button');b.type='button';b.className='btn-main soft';b.textContent=label;b.addEventListener('click',()=>calendarPilotAction(row,name,confirmText));card.append(b)};
+   if(row.state==='active'&&data.syncEnabled===true){
+    if(!row.syncEnabled)action('Habilitar prueba de sincronización','enable_sync','¿Habilitar la prueba en esta agenda? Solo se exportarán cambios de turnos desde ahora. Utilizá datos ficticios.');
+    else action('Sincronizar próximo cambio','sync_once','');
+   }
+   if(row.state==='active'||row.state==='review')action('Desconectar Google Calendar','disconnect','¿Detener la sincronización y revocar el permiso de CITHELA? Los eventos que ya exportaste permanecerán en Google.');
+   list.append(card);
+  }
+  note.textContent=data.syncEnabled===true?'Piloto supervisado: los cambios se procesan de a uno.':'Piloto de conexión: todavía no se exportan turnos.';
+ }catch{if(serial===calendarUiSerial&&key===calendarUiKey){list.replaceChildren();note.textContent='Google Calendar aún no está habilitado para esta cuenta.'}}
+ finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+}
+async function calendarPilotAction(row,action,confirmText){
+ if(calendarUiBusy||!calendarUiKey||row.tenantId!==CithelaCloud.state().tenant?.id)return;
+ if(confirmText&&!confirm(confirmText))return;
+ const serial=++calendarUiSerial,key=calendarUiKey;calendarUiBusy=true;
+ const note=$('calendar-connection-note');let message='';
+ try{
+  const body={action,tenantId:row.tenantId,resourceId:row.resourceId};
+  if(action!=='sync_once')body.confirmed=true;
+  const data=await CithelaCloud.calendarConnectionCommand(body);
+  if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+  message=({queue_empty:'No hay cambios pendientes para sincronizar.',appointment_synchronized:'Cambio sincronizado. Revisá Google Calendar.',sync_enabled:'Prueba habilitada. Creá un turno ficticio y sincronizá el próximo cambio.',calendar_disconnected:'Desconectado. Los eventos existentes permanecen en Google.'})[data.code]||'Operación finalizada.';
+ }catch{message='No se pudo completar la operación. Consultá el estado antes de reintentar.'}
+ finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+ if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+ await loadCalendarConnections();
+ if(key===calendarUiKey)note.textContent=message;
+}
+async function startCalendarConnection(row){
+ if(calendarUiBusy||!calendarUiKey||row.tenantId!==CithelaCloud.state().tenant?.id)return;
+ if(!confirm('¿Autorizar a CITHELA a crear un calendario independiente en tu cuenta de Google? No se enviarán datos de pacientes.'))return;
+ const serial=++calendarUiSerial,key=calendarUiKey;calendarUiBusy=true;
+ try{
+  const data=await CithelaCloud.calendarConnectionCommand({action:'start',tenantId:row.tenantId,resourceId:row.resourceId,confirmed:true});
+  if(serial!==calendarUiSerial||key!==calendarUiKey)return;
+  const u=new URL(data.authorizationUrl);
+  if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth'||!/^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('state')||''))throw Error('invalid_url');
+  // OAuth state only, not code, credentials, or tokens; restrict completion to this tab.
+  sessionStorage.setItem('cithela-calendar-pending-v1',JSON.stringify({state:u.searchParams.get('state'),key}));
+  location.assign(u.toString());
+ }catch{if(serial===calendarUiSerial)$('calendar-connection-note').textContent='No se pudo iniciar la conexión. Si hay una autorización pendiente, volvé a intentar después de 10 minutos.'}
+ finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+}
+async function completeCalendarConnection(){
+ const p=window.CithelaCalendarReturn;if(calendarUiBusy||!calendarUiKey||!p?.state||!p.code)return;
+ let expected;try{expected=JSON.parse(sessionStorage.getItem('cithela-calendar-pending-v1')||'null')}catch{}
+ if(expected?.state!==p.state||expected.key!==calendarUiKey){delete window.CithelaCalendarReturn;$('calendar-complete').hidden=true;$('calendar-connection-note').textContent='La autorización no corresponde a esta sesión o pestaña. Iniciá una conexión nueva.';return}
+ if(!confirm('¿Vincular la cuenta de Google que acabás de autorizar a esta agenda?'))return;
+ delete window.CithelaCalendarReturn;sessionStorage.removeItem('cithela-calendar-pending-v1');$('calendar-complete').hidden=true;
+ const serial=++calendarUiSerial,key=calendarUiKey;calendarUiBusy=true;
+ try{await CithelaCloud.calendarConnectionCommand({action:'complete',state:p.state,code:p.code});
+  if(serial===calendarUiSerial&&key===calendarUiKey)$('calendar-connection-note').textContent='Cuenta vinculada. La sincronización de turnos todavía está desactivada.';
+ }catch{if(serial===calendarUiSerial)$('calendar-connection-note').textContent='No se pudo confirmar la conexión. Consultá el estado antes de reintentar.'}
+ finally{if(serial===calendarUiSerial)calendarUiBusy=false}
+}
 function renderProfessionalMode(){
   const active=professionalCloudReady();
   const s=CithelaCloud.state(),tenant=active?s.tenant:null;
+  renderCalendarIntegration(active,s);
   const personalButton=$('professional-open-personal'),accountSubtitle=$('professional-account-subtitle');
   if(personalButton){personalButton.hidden=!(active&&s.userId);personalButton.textContent=window.CithelaUiLocale?.get()==='en'?'My personal appointments':'Mis turnos personales';}
   if(accountSubtitle)accountSubtitle.hidden=!!(active&&s.userId);
