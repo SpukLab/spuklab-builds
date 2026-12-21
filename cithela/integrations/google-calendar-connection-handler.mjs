@@ -60,8 +60,16 @@ export async function handleCalendarConnection(req,deps){
   if(p.action==='start'){
    if(p.confirmed!==true||p.tenantId!==deps.allowedTenant||p.resourceId!==deps.allowedResource)return send(400,'consent_required');
    const ctx={actorId:actor.id,tenantId:p.tenantId,resourceId:p.resourceId,connectionId:crypto.randomUUID()};
-   const a=await startCalendarAuthorization({settings:deps.settings,context:ctx,encryptionKey:deps.encryptionKey});
-   const r=await deps.rpc('cithela_calendar_begin',{p_actor:actor.id,p_tenant:ctx.tenantId,p_resource:ctx.resourceId,p_connection:ctx.connectionId,p_hash:a.stateHash,p_verifier:a.sealedVerifier});
+   let a,r;
+   try{a=await startCalendarAuthorization({settings:deps.settings,context:ctx,encryptionKey:deps.encryptionKey})}
+   catch(e){
+    const code=e?.message==='oauth_not_configured'?'oauth_credentials_invalid':
+      ['invalid_ciphertext','invalid_encryption_key'].includes(e?.message)?'encryption_key_invalid':'authorization_crypto_failed';
+    console.warn('[cithela-calendar] '+code);
+    return send(503,code);
+   }
+   try{r=await deps.rpc('cithela_calendar_begin',{p_actor:actor.id,p_tenant:ctx.tenantId,p_resource:ctx.resourceId,p_connection:ctx.connectionId,p_hash:a.stateHash,p_verifier:a.sealedVerifier})}
+   catch{console.warn('[cithela-calendar] authorization_storage_failed');return send(503,'authorization_storage_failed')}
    return r?.ok?send(200,'authorization_started',{authorizationUrl:a.authorizationUrl}):send(409,r?.code==='owner_required'?'owner_required':'connection_unavailable');
   }
   if(typeof p.state!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(p.state)||typeof p.code!=='string'||!p.code||p.code.length>2048)return send(400,'invalid_callback');
