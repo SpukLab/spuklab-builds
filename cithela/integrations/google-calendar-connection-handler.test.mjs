@@ -102,3 +102,14 @@ test('disconnect never exposes encrypted token or deletes user calendar',async()
  const result=await handle(req({action:'disconnect',tenantId:tenant,resourceId:resource,confirmed:true}),f.deps);
  assert.deepEqual(await result.json(),{ok:true,code:'calendar_disconnected'});assert.equal(finished,true)
 });
+
+test('start diagnostics distinguish invalid OAuth configuration, encryption and storage without leaking values',async()=>{
+ const f=fixture();
+ const bad=await handle(req(start),{...f.deps,settings:{clientId:'incorrect',clientSecret:'never-disclose-secret'}});
+ assert.deepEqual(await bad.json(),{ok:false,code:'oauth_credentials_invalid'});
+ const enc=await handle(req(start),{...f.deps,encryptionKey:'not-a-valid-32-byte-key'});
+ assert.deepEqual(await enc.json(),{ok:false,code:'encryption_key_invalid'});
+ const db=await handle(req(start),{...f.deps,rpc:async()=>{throw Error('private storage error')}});
+ assert.deepEqual(await db.json(),{ok:false,code:'authorization_storage_failed'});
+ assert.equal(f.provider.length,0);assert.equal(f.calls.length,0);
+});
