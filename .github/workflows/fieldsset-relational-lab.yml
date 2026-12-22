@@ -1,0 +1,27 @@
+name: FieldsSet relational lab
+on:
+  pull_request:
+    paths:
+      - "spk_fieldsset_relational_lab01.html"
+      - "tests/fieldsset-relational-lab.test.mjs"
+      - ".github/workflows/fieldsset-relational-lab.yml"
+permissions:
+  contents: read
+jobs:
+  audio-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node tests/fieldsset-relational-lab.test.mjs
+        env:
+          BROWSER: ${{ matrix.browser }}
