@@ -40,6 +40,17 @@ try{
  await page.locator('#relEnabled').uncheck();
  await page.waitForFunction(()=>relationScale(entities[2])===1&&entities[2].gainNode.gain.value>.65,{},{timeout:10000});
  assert.equal(await page.evaluate(()=>entities[2].level),.8);
+ // FUTURE + relation must record actual processed audio rather than dry offline output.
+ await page.locator('#relEnabled').check();
+ await page.locator('#relMode').selectOption('lfo');
+ await page.locator('#relPeriod').selectOption('1');
+ await page.evaluate(()=>{state.bpm=120;document.getElementById('resampleMode').value='future1';document.getElementById('captureSource').value='FIELDS';document.getElementById('captureCombine').value='replace';document.getElementById('captureAutoStop').checked=true;});
+ await page.locator('#deckRack .deckCard').nth(2).locator('[data-act=target]').click();
+ assert(await page.evaluate(()=>liveResample&&liveResample.relationTake&&liveResample.target===2));
+ await page.waitForFunction(()=>!liveResample&&decks[2].buffer&&!entities[2].localPlaying,{},{timeout:15000});
+ const take=await page.evaluate(()=>({duration:decks[2].buffer.duration,peak:capturePeak(decks[2].buffer),name:decks[2].name,original:entities[2].level}));
+ assert(Math.abs(take.duration-2)<.01,JSON.stringify(take));assert(take.peak>.01);assert(take.name.includes('RELATION'));assert.equal(take.original,.8);
+
  assert.equal(await page.evaluate(()=>DB_NAME),'spukfields_relational_lab01_db');
  assert.deepEqual(errors,[]);
  console.log('PASS '+engine.name()+': live envelope, opposition, gate, LFO, bypass, base-state preservation');
