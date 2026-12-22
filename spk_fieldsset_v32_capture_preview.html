@@ -589,6 +589,31 @@ html.shortViewport #deckRack .deckSection{line-height:10px}
 html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
 @media(max-width:760px){#leftPanel{width:146px}#deckRack{grid-template-columns:1fr}#entityArea .eRow{flex-direction:column}#entityArea .eRow>.entityCard{flex:0 0 auto}#fieldTabs{flex-wrap:wrap}#fieldTabs .fieldTab{flex:1 1 40%}}
 
+/* UX 3 — horizontal performance banner. Reuse original controls and bindings. */
+#layout{flex-direction:column}
+#leftPanel{width:100%!important;flex:0 0 auto;max-height:none;overflow:visible;border:0;border-bottom:1px solid #4b3a63;background:#11101b}
+#perfBannerHead{display:flex;align-items:center;gap:8px;padding:3px 8px;min-height:32px;flex-shrink:0}
+#perfBannerHead button{min-height:26px;padding:3px 9px;color:#d0b1f3;border-color:#675181;font-size:10px;letter-spacing:.5px}
+#perfBannerHead span{flex:1;min-width:0;color:#8e829d;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#perfBannerBody{max-height:min(200px,28vh);max-height:min(200px,calc(var(--visible-height,100dvh)*.28));overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable}
+#perfBannerBody[hidden],#perfTools[hidden]{display:none!important}
+#perfPanel{display:grid;grid-template-columns:minmax(170px,1.4fr) minmax(120px,1fr) minmax(115px,1fr) minmax(110px,.8fr) minmax(110px,.9fr) minmax(115px,1fr);gap:8px;padding:5px 8px 7px;align-items:start;border:0}
+#perfPanel h4{display:none}
+#perfPanel .perfBlock{margin:0;min-width:0;border-right:1px solid rgba(255,255,255,.07);padding-right:7px}
+#perfPanel .perfBlock:last-child{border-right:0;padding-right:0}
+#perfPanel .perfLbl{margin-bottom:3px}
+#perfPanel .perfMacro{margin-bottom:3px}
+#perfPanel .perfSlider{height:16px}
+#perfPanel .perfSceneBtn{padding:4px 0;min-height:26px}
+#perfPanel .perfFocusBtn{padding:5px 3px;min-height:26px;font-size:9px}
+#perfPanel .perfEntLine{margin-bottom:2px}
+#perfPanel .perfEntBtn{padding:3px 2px;min-height:24px}
+#perfPanel .perfFocusRow{grid-template-columns:repeat(2,minmax(0,1fr))}
+#perfTools{display:flex;flex-wrap:wrap;gap:5px;border-top:1px solid #383044;padding:3px 8px}
+#perfTools .pSec{min-width:160px;flex:1;border:0;padding:3px 8px}
+#queueDrawer{left:env(safe-area-inset-left,0px)}
+@media(max-width:1050px){#perfPanel{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}}
+@media(max-width:620px){#perfPanel{grid-template-columns:repeat(2,minmax(0,1fr))}#perfBannerHead span{font-size:8px}}
 </style>
 </head>
 <body>
@@ -630,8 +655,8 @@ html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
 <div id="histPanel"></div>
 
 <div id="layout">
-  <div id="leftPanel">
-
+  <div id="leftPanel" role="region" aria-label="Performance banner">
+    <div id="perfBannerHead"><button id="perfBannerToggle" aria-expanded="true" aria-controls="perfBannerBody">PERFORMANCE ▾</button><span>SCENES · GLOBAL · SPACE · FOCUS · FIELDS</span><button id="perfToolsToggle" aria-expanded="false" aria-controls="perfTools">TOOLS</button></div><div id="perfBannerBody">
     <div id="perfPanel">
       <h4>PERFORMANCE</h4>
       <!-- PERFORMANCE FLOW: orden cronologico de la performance -->
@@ -695,7 +720,7 @@ html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
 
     
     
-    <div class="pSec">
+    <div id="perfTools" hidden><div class="pSec">
       <h4 class="mono">SEGMENTS</h4>
       <div style="display:flex;gap:5px;align-items:center;margin-bottom:4px;">
         <span class="lbl">N</span><input type="number" id="fixedN" min="2" max="32" value="8" style="width:44px;">
@@ -704,11 +729,7 @@ html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
       <div id="segInfo" class="lbl">8 segmentos</div>
     </div>
 
-    <div class="pSec"><button class="rolesToggle" id="btnRolesToggle"><span style="letter-spacing:0.15em;text-transform:uppercase;">ROLES</span><span id="rolesArrow" style="font-size:9px;">▸</span></button><div class="rolesBody" id="rolesBody"><div id="rolesPanel"></div></div></div>
-
-
-
-
+    <div class="pSec"><button class="rolesToggle" id="btnRolesToggle"><span style="letter-spacing:0.15em;text-transform:uppercase;">ROLES</span><span id="rolesArrow" style="font-size:9px;">▸</span></button><div class="rolesBody" id="rolesBody"><div id="rolesPanel"></div></div></div></div></div>
   </div>
 
   <div id="takesPanel">
@@ -814,7 +835,7 @@ html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
 
   <div id="entityArea"><div id="deckCaptureBar"><span class="lbl captureLabel">CAPTURE · SOURCE → DECK</span>  <button id="btnCaptureLast" disabled hidden title="Legacy capture">CAPTURE LAST</button>
   <select id="resampleMode" aria-label="Snapshot or live capture mode"><option value="last">LAST 30s</option><optgroup label="FUTURE · experimental dry"><option value="future1">FUTURE 1 bars</option><option value="future2" selected>FUTURE 2 bars</option><option value="future4">FUTURE 4 bars</option><option value="future8">FUTURE 8 bars</option><option value="future16">FUTURE 16 bars</option><option value="future32">FUTURE 32 bars</option></optgroup><optgroup label="SNAPSHOT · BPM"><option value="bar1">LAST 1 bar</option><option value="bar2">LAST 2 bars</option><option value="bar4">LAST 4 bars</option><option value="bar8">LAST 8 bars</option><option value="bar16">LAST 16 bars</option></optgroup><option value="live">LIVE</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option></select><button id="btnResampleMix" disabled hidden title="Legacy resample">RESAMPLE</button>
-<select id="futureScope" title="FUTURE only: active playback Fields or all loaded unmuted Fields"><option value="active">ACTIVE</option><option value="all">ALL</option></select><label title="Future: render level, filter, pan and continuous pitch automation"><input type="checkbox" id="futureEvolution" checked>EVO</label><select id="captureCombine" onchange="document.getElementById('overdubControl').hidden=this.value!=='overdub'" title="Replace or layer capture over the existing deck"><option value="replace">REPLACE</option><option value="overdub">OVERDUB</option></select><label id="overdubControl" hidden title="New layer gain; original stays at unity unless peak protection is needed">CAPTURE ADD <input id="overdubAmount" type="range" min="0" max="100" value="50" style="width:65px" oninput="document.getElementById('overdubPct').textContent=this.value+'%'"><span id="overdubPct">50%</span></label><select id="recaptureFade" title="Recapture crossfade duration"><option value=".25">FADE .25s</option><option value="1">FADE 1s</option><option value="2" selected>FADE 2s</option><option value="4">FADE 4s</option></select><select id="captureSource" title="Capture source: MIX final output; FIELDS or DECKS isolated. FUTURE with playing decks records in real time."><option>MIX</option><option selected>FIELDS</option><option>DECKS</option></select><label title="Stop successfully captured Fields"><input id="captureAutoStop" type="checkbox" checked>AUTO STOP</label><button id="perfDockToggle" onclick="togglePerfDock()">PERFORMANCE</button><span id="deckCaptureInfo">Choose CAPTURE on Deck C or D</span><select id="fieldLayout" aria-label="Fields layout" title="Choose Fields workspace layout" onchange="fieldLayoutMode=Number(this.value);applyFieldLayout()"><option value="0">FIELDS · GRID</option><option value="1">FIELDS · TABS</option><option value="2">FIELDS · STACK</option></select><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
+<select id="futureScope" title="FUTURE only: active playback Fields or all loaded unmuted Fields"><option value="active">ACTIVE</option><option value="all">ALL</option></select><label title="Future: render level, filter, pan and continuous pitch automation"><input type="checkbox" id="futureEvolution" checked>EVO</label><select id="captureCombine" onchange="document.getElementById('overdubControl').hidden=this.value!=='overdub'" title="Replace or layer capture over the existing deck"><option value="replace">REPLACE</option><option value="overdub">OVERDUB</option></select><label id="overdubControl" hidden title="New layer gain; original stays at unity unless peak protection is needed">CAPTURE ADD <input id="overdubAmount" type="range" min="0" max="100" value="50" style="width:65px" oninput="document.getElementById('overdubPct').textContent=this.value+'%'"><span id="overdubPct">50%</span></label><select id="recaptureFade" title="Recapture crossfade duration"><option value=".25">FADE .25s</option><option value="1">FADE 1s</option><option value="2" selected>FADE 2s</option><option value="4">FADE 4s</option></select><select id="captureSource" title="Capture source: MIX final output; FIELDS or DECKS isolated. FUTURE with playing decks records in real time."><option>MIX</option><option selected>FIELDS</option><option>DECKS</option></select><label title="Stop successfully captured Fields"><input id="captureAutoStop" type="checkbox" checked>AUTO STOP</label><button id="perfDockToggle" onclick="togglePerfDock()" aria-expanded="true" title="Expand or collapse performance banner">PERF ▴</button><span id="deckCaptureInfo">Choose CAPTURE on Deck C or D</span><select id="fieldLayout" aria-label="Fields layout" title="Choose Fields workspace layout" onchange="fieldLayoutMode=Number(this.value);applyFieldLayout()"><option value="0">FIELDS · GRID</option><option value="1">FIELDS · TABS</option><option value="2">FIELDS · STACK</option></select><button id="deckLibrary" onclick="document.getElementById('btnQueue').click()">MATERIAL / QUEUE</button></div><div id="deckRack"></div><div id="perfDock" hidden></div>
     <div id="fieldTabs" aria-label="Fields workspace"></div><div id="eRow0" class="eRow"></div>
     <div id="eRow1" class="eRow"></div>
   </div>
@@ -3620,7 +3641,9 @@ function encodeWAV(lData,rData,sampleRate){
 }
 // Retrospective master audio: bounded stereo ring, no replay or random regeneration.
 var captureLastAudio=null;
-function togglePerfDock(){var dock=document.getElementById("perfDock"),panel=document.getElementById("perfPanel"),left=document.getElementById("leftPanel"),btn=document.getElementById("perfDockToggle");if(panel.parentNode===left){dock.appendChild(panel);dock.hidden=false;left.style.display="none";btn.textContent="SIDEBAR";fitLayout();}else{left.insertBefore(panel,left.firstChild);left.style.display="";dock.hidden=true;btn.textContent="PERFORMANCE";fitLayout();}}
+function setPerfBanner(open){var body=document.getElementById('perfBannerBody'),head=document.getElementById('perfBannerToggle'),btn=document.getElementById('perfDockToggle');body.hidden=!open;head.setAttribute('aria-expanded',String(open));head.textContent=open?'PERFORMANCE ▾':'PERFORMANCE ▸';btn.setAttribute('aria-expanded',String(open));btn.textContent=open?'PERF ▴':'PERF ▾';fitLayout();}
+function togglePerfDock(){setPerfBanner(document.getElementById('perfBannerBody').hidden);}
+function togglePerfTools(){var tools=document.getElementById('perfTools'),button=document.getElementById('perfToolsToggle');tools.hidden=!tools.hidden;button.setAttribute('aria-expanded',String(!tools.hidden));button.textContent=tools.hidden?'TOOLS':'TOOLS ▾';if(!tools.hidden&&document.getElementById('perfBannerBody').hidden)setPerfBanner(true);if(!tools.hidden)tools.scrollIntoView({block:'nearest'});}
 function captureSource(){var el=document.getElementById('captureSource');return el?el.value:'MIX';}
 function initSourceRing(name,bus){var sr=audioCtx.sampleRate,n=Math.ceil(sr*30),ring={l:new Float32Array(n),r:new Float32Array(n),pos:0,count:0,sr:sr};var node=audioCtx.createScriptProcessor(4096,2,2),sink=audioCtx.createGain();sink.gain.value=0;node.onaudioprocess=function(ev){if(captureEngine.replaying)return;var l=ev.inputBuffer.getChannelData(0),r=ev.inputBuffer.getChannelData(1);for(var i=0;i<l.length;i++){ring.l[ring.pos]=l[i];ring.r[ring.pos]=r[i];ring.pos=(ring.pos+1)%n;}ring.count=Math.min(n,ring.count+l.length);if(liveResample&&liveResample.source===name)collectLiveResample(l,r);};bus.connect(node);node.connect(sink);sink.connect(audioCtx.destination);ring.node=node;ring.sink=sink;sourceRings[name]=ring;}
 function initCaptureLast(){
@@ -4100,7 +4123,7 @@ function fitLayout(){
   var h=vv&&vv.height>0&&Math.abs(vv.scale-1)<.02?vv.height:window.innerHeight;
   root.style.setProperty('--visible-height',Math.floor(h)+'px');
   root.classList.toggle('shortViewport',h<740);
-  var left=document.getElementById('leftPanel');root.style.setProperty('--sidebar-width',(left?left.getBoundingClientRect().width:0)+'px');
+  root.style.setProperty('--sidebar-width','0px');
   el.style.removeProperty('height');
 }
 function jumpWorkspace(fields){
@@ -4150,7 +4173,7 @@ function dbgRenderRuntime(){
     if(materialPool[k]&&materialPool[k].buffer){loaded++;}
   });
   var h='';
-  h+=dbgRow('version','v3.2 capture preview · UX 2');
+  h+=dbgRow('version','v3.2 capture preview · UX 3');
   h+=dbgRow('viewport',window.innerWidth+' x '+window.innerHeight);
   h+=dbgRow('devicePixelRatio',window.devicePixelRatio||1);
   var acs=audioCtx?audioCtx.state:'null';
@@ -4259,7 +4282,7 @@ function dbgBuildReport(){
   var lines=[];
   lines.push('=== SPK_FieldsSet DEBUG REPORT ===');
   lines.push('ts: '+new Date().toISOString());
-  lines.push('version: v3.2 capture preview · UX 2');
+  lines.push('version: v3.2 capture preview · UX 3');
   lines.push('');
   lines.push('[ENV]');
   lines.push('userAgent: '+navigator.userAgent);
@@ -6082,6 +6105,8 @@ window.onload=function(){
   if(window.visualViewport){window.visualViewport.addEventListener("resize",fitLayout);}
   window.addEventListener("orientationchange",fitLayout);
   window.addEventListener("pageshow",fitLayout);
+  document.getElementById("perfBannerToggle").onclick=togglePerfDock;
+  document.getElementById("perfToolsToggle").onclick=togglePerfTools;
   document.getElementById("jumpDecks").onclick=function(){jumpWorkspace(false);};
   document.getElementById("jumpFields").onclick=function(){jumpWorkspace(true);};
   DEBUG.mark("initPool");initPool();
