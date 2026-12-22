@@ -49,6 +49,40 @@ try{
   await page.locator('#fieldLayout').selectOption('0');
   const layout=await page.evaluate(()=>Array.from(document.querySelectorAll('#deckRack > .deckCard:not(.fusionRack)')).map(e=>({width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,scroll:e.scrollWidth,client:e.clientWidth})));
   assert.equal(layout.length,4);assert(layout.every(x=>x.scroll<=x.client+1));assert(Math.abs(layout[0].height-layout[1].height)<2);assert(Math.abs(layout[2].height-layout[3].height)<2);
+  // Regression: iPad browser chrome changes, all editors open, no clipped controls.
+  for(const size of [{width:1194,height:820},{width:1194,height:650},{width:834,height:1000},{width:1194,height:740}]){
+    await page.setViewportSize(size);
+    await page.waitForFunction(()=>Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--visible-height'))-(window.visualViewport?.height||innerHeight))<2);
+    const geometry=await page.evaluate(()=>{const pane=document.getElementById('entityArea'),r=pane.getBoundingClientRect(),top=document.getElementById('topBar').getBoundingClientRect(),left=document.getElementById('leftPanel').getBoundingClientRect();return {height:innerHeight,pane:r.bottom,top:top.bottom,paneTop:r.top,left:left.bottom,bodyScroll:document.documentElement.scrollHeight};});
+    assert(geometry.pane<=geometry.height+1,JSON.stringify(geometry));
+    assert(geometry.left<=geometry.height+1,JSON.stringify(geometry));
+    assert(Math.abs(geometry.top-geometry.paneTop)<2,JSON.stringify(geometry));
+    await page.locator('#jumpDecks').click();
+    await page.locator('#fieldLayout').selectOption('1');
+    await page.evaluate(()=>document.querySelectorAll('#deckRack .deckCard:not(.fusionRack)').forEach(c=>{if(!c.classList.contains('expanded'))c.querySelector('[data-act=edit]').click();}));
+    await page.locator('#jumpFields').click();
+    await page.waitForFunction(()=>{const t=document.getElementById('fieldTabs').getBoundingClientRect(),p=document.getElementById('entityArea').getBoundingClientRect();return t.top>=p.top-2&&t.bottom<=p.bottom+2;});
+    await page.locator('#fieldTabs .fieldTab').last().locator('button').first().click();
+    const card=page.locator('#card_e3');
+    assert(await card.isVisible());
+    await card.locator('[data-btn=toggleresp]').click();
+    const last=card.locator('input[type=range]:visible').last();
+    await last.scrollIntoViewIfNeeded();
+    const bounds=await last.evaluate(e=>{const b=e.getBoundingClientRect(),p=document.getElementById('entityArea').getBoundingClientRect();return {ok:b.top>=p.top-1&&b.bottom<=p.bottom+1,bottom:b.bottom,pane:p.bottom};});
+    assert(bounds.ok,JSON.stringify(bounds));
+    await card.locator('[data-btn=toggleresp]').click();
+    await page.locator('#jumpDecks').click();
+    await page.waitForFunction(()=>document.getElementById('entityArea').scrollTop<=2);
+    await page.locator('#fieldLayout').selectOption('0');
+    await page.locator('#jumpFields').click();
+    const tail=page.locator('#card_e3 input[type=range]:visible').last();
+    await tail.scrollIntoViewIfNeeded();
+    assert(await tail.evaluate(e=>{const r=e.getBoundingClientRect(),p=document.getElementById('entityArea').getBoundingClientRect();return r.bottom<=p.bottom+1&&r.top>=p.top-1;}));
+    await page.locator('#jumpDecks').click();
+    await page.evaluate(()=>document.querySelectorAll('#deckRack .deckCard.expanded').forEach(c=>c.querySelector('[data-act=edit]').click()));
+  }
+  await page.setViewportSize({width:1474,height:1024});
+  await page.locator('#jumpDecks').click();
   await page.locator('#btnPlay').click();
   const initial=await page.evaluate(()=>({start:decks.slice(0,2).map(d=>d.startAt),playing:decks.map(d=>d.playing),fields:entities.map(e=>e.localPlaying)}));
   assert.equal(initial.start[0],initial.start[1]);assert.deepEqual(initial.playing,[true,true,false,false]);assert(initial.fields.every(x=>!x));
