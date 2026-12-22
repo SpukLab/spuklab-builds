@@ -59,6 +59,7 @@ try{
     assert(Math.abs(geometry.left-geometry.paneTop)<2,JSON.stringify(geometry));
     const banner=page.locator('#leftPanel'),toggle=page.locator('#perfBannerToggle');
     assert(await banner.evaluate(e=>Math.abs(e.getBoundingClientRect().width-innerWidth)<2));
+    if((await toggle.getAttribute('aria-expanded'))==='false')await toggle.click();
     const expanded=await banner.evaluate(e=>e.getBoundingClientRect().height);
     await toggle.click();
     assert(!(await page.locator('#perfPanel').isVisible()));
