@@ -31,10 +31,39 @@ try{
  await page.locator('#btnRecTake').click();
  const take=await page.evaluate(()=>{const t=captureEngine.takes[0],p=t.masterPCM;return {frames:p.frames,sr:p.sr,bytes:p.chunks.reduce((n,b)=>n+b.byteLength,0),nonzero:p.chunks.some(b=>b.some(x=>x!==0)),stems:!!t.pcm};});
  assert(take.frames>take.sr);assert.equal(take.bytes,take.frames*6);assert(take.nonzero);assert(!take.stems);
- await page.locator('#btnTakes').click();
+ const takesButton=page.locator('#btnTakes'),panel=page.locator('#takesPanel');
+ assert.equal(await panel.isVisible(),false);
+ assert.equal(await takesButton.getAttribute('aria-expanded'),'false');
+ await takesButton.click(); // no second tap to hide the initial CSS-hidden state
+ assert(await panel.isVisible());
+ assert.equal(await takesButton.getAttribute('aria-expanded'),'true');
+ const downloads=[];page.on('download',d=>downloads.push(d));
  await page.getByRole('button',{name:'MIX WAV',exact:true}).click();
  const link=page.locator('#renderStatus a[download]');
  assert(await link.isVisible());const file=await link.evaluate(async a=>{const b=await (await fetch(a.href)).arrayBuffer(),d=new DataView(b);return {size:b.byteLength,frames:d.getUint32(40,true)/6,format:d.getUint16(20,true)};});assert.equal(file.frames,take.frames);assert.equal(file.size,44+take.bytes);assert.equal(file.format,1);
+ assert.equal(downloads.length,0,'MIX WAV prepares a link, not an automatic download');
+ const before=await link.getAttribute('href');
+ await takesButton.click();
+ assert.equal(await panel.isVisible(),false);
+ assert.equal(await takesButton.getAttribute('aria-expanded'),'false');
+ await takesButton.click();
+ assert(await panel.isVisible());
+ assert.equal(await link.getAttribute('href'),before,'link must survive closing TAKES');
+ const saving=page.waitForEvent('download');
+ await link.click();
+ const download=await saving;
+ assert.match(download.suggestedFilename(),/_mix\.wav$/);
+ assert.equal(await download.failure(),null);
+ const saved=await readFile(await download.path());
+ assert.equal(saved.length,44+take.bytes);
+ assert.equal(saved.toString('ascii',0,4),'RIFF');
+ assert.equal(saved.toString('ascii',8,12),'WAVE');
+ assert.equal(saved.readUInt16LE(22),2);
+ assert.equal(saved.readUInt32LE(24),take.sr);
+ assert.equal(saved.readUInt16LE(34),24);
+ assert.equal(saved.readUInt32LE(40),take.bytes);
+ assert(saved.subarray(44).some(x=>x!==0));
+ assert.equal(await link.getAttribute('href'),before,'saved link remains available for retry');
  assert(await page.evaluate(()=>!captureEngine.replaying));
  // At the master cap, keep the prefix and label it partial.
  await page.evaluate(()=>{TAKE_MASTER_LIMIT=4096*6*2;});
@@ -45,5 +74,5 @@ try{
  assert(partial.truncated);assert.equal(partial.frames,8192);
  assert(await page.getByRole('button',{name:'MIX WAV (PARTIAL)',exact:true}).isVisible());
  assert.deepEqual(errors,[]);
- console.log('PASS '+engine.name()+': direct stereo, short-stem limit, 24-bit WAV, durable download link, partial take retention');
+ console.log('PASS '+engine.name()+': direct stereo, short-stem limit, 24-bit WAV, one-tap TAKES, manual WAV download, retryable link, partial take retention');
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
