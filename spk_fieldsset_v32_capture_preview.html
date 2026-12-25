@@ -645,7 +645,7 @@ html.shortViewport #deckRack .panelHint{font-size:9px;line-height:11px}
   <div class="toolbarRow">
   <div class="captureGroup" aria-label="Capture and resample">
   <button id="btnRecTake" disabled title="Grabar interpretación completa">REC SET</button>
-  <button id="btnTakes" disabled title="Ver takes">TAKES (0)</button>
+  <button id="btnTakes" disabled title="Ver takes" aria-controls="takesPanel" aria-expanded="false">TAKES (0)</button>
   </div>
   <button class="workspaceJump" id="jumpDecks" type="button" title="Return to capture and decks">DECKS</button><button class="workspaceJump" id="jumpFields" type="button" title="Go directly to Fields">FIELDS</button><span id="statusBar">En espera — tocá PLAY para empezar.</span>
   </div>
@@ -2667,7 +2667,18 @@ function emitEvent(type,payload){
 }
 
 // Capture the actual performance in a single synchronized multichannel tap.
-var takePCM=null;
+var takePCM=null,takeMaster=null;
+// Direct master recording is independent of the optional short multichannel capture.
+// Retain 24-bit interleaved PCM, bounded to 192 MiB. Never discard the prefix at the cap.
+var TAKE_MASTER_LIMIT=192*1024*1024,TAKE_STEMS_LIMIT=64*1024*1024;
+function take24(l,r,n){var b=new Uint8Array(n*6);for(var i=0,j=0;i<n;i++){var x=Math.round(Math.max(-1,Math.min(1,l[i]))*(l[i]<0?8388608:8388607)),y=Math.round(Math.max(-1,Math.min(1,r[i]))*(r[i]<0?8388608:8388607));b[j++]=x&255;b[j++]=(x>>8)&255;b[j++]=(x>>16)&255;b[j++]=y&255;b[j++]=(y>>8)&255;b[j++]=(y>>16)&255;}return b;}
+function takeMasterWAV(c){var h=new ArrayBuffer(44),v=new DataView(h),n=c.frames*6;function w(o,s){for(var i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));}w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,c.sr,true);v.setUint32(28,c.sr*6,true);v.setUint16(32,6,true);v.setUint16(34,24,true);w(36,'data');v.setUint32(40,n,true);return new Blob([h].concat(c.chunks),{type:'audio/wav'});}
+function closeTakeMaster(){var c=takeMaster;takeMaster=null;if(!c)return null;if(c.node)c.node.onaudioprocess=null;try{limiter.disconnect(c.node);}catch(ex){}try{c.node.disconnect();c.sink.disconnect();}catch(ex){}return c.frames?{chunks:c.chunks,frames:c.frames,sr:c.sr,truncated:c.truncated}:null;}
+function startTakeMaster(){var c={chunks:[],frames:0,sr:audioCtx.sampleRate,truncated:false};try{c.node=audioCtx.createScriptProcessor(4096,2,2);c.sink=audioCtx.createGain();c.sink.gain.value=0;limiter.connect(c.node);c.node.connect(c.sink);c.sink.connect(audioCtx.destination);takeMaster=c;c.node.onaudioprocess=function(ev){var n=Math.min(ev.inputBuffer.length,Math.floor(TAKE_MASTER_LIMIT/6)-c.frames);if(n>0){c.chunks.push(take24(ev.inputBuffer.getChannelData(0),ev.inputBuffer.getChannelData(1),n));c.frames+=n;}if(n<ev.inputBuffer.length&&!c.truncated){c.truncated=true;setStatus('REC SET · MIX capacity reached · recorded prefix retained');}};}catch(ex){takeMaster=c;closeTakeMaster();setStatus('REC SET · direct MIX unavailable');}}
+var takeDownloadURL=null;
+function offerTakeDownload(blob,name){var rs=document.getElementById('renderStatus');if(!rs)return;if(takeDownloadURL)URL.revokeObjectURL(takeDownloadURL);takeDownloadURL=URL.createObjectURL(blob);rs.textContent='';rs.style.display='block';var a=document.createElement('a');a.href=takeDownloadURL;a.download=name;a.textContent='DOWNLOAD '+name.split('.').pop().toUpperCase();a.style.cssText='display:inline-block;padding:10px;color:#7ae8dc;border:1px solid #518f8b;border-radius:5px';rs.appendChild(a);rs.appendChild(document.createTextNode(' · '+(blob.size/1048576).toFixed(1)+' MB · tap to save'));setStatus('FILE READY · tap DOWNLOAD in TAKES');}
+function exportTakeMaster(take){if(!take.masterPCM)return;try{offerTakeDownload(takeMasterWAV(take.masterPCM),'spkfields_take_'+take.id+'_mix.wav');}catch(ex){setStatus('MIX export error: '+ex.message+' · take retained');}}
+
 function closeTakePCM(){
   var c=takePCM;takePCM=null;if(!c){return null;}
   if(c.node){c.node.onaudioprocess=null;}
@@ -2688,7 +2699,7 @@ function startTakePCM(){
     c.node.onaudioprocess=function(ev){
       if(c.failed){return;}
       var n=ev.inputBuffer.length;
-      if(c.frames+n>Math.min(c.sr*180,Math.floor(160*1024*1024/40))){c.failed=true;c.chunks=[];setStatus('REC SET — límite de memoria FAST; disponible render convencional');return;}
+      if(c.frames+n>Math.min(c.sr*180,Math.floor(TAKE_STEMS_LIMIT/40))){c.failed=true;c.chunks=[];setStatus('REC SET · short stems limit · direct MIX continues');return;}
       var block=[];for(var i=0;i<10;i++){block.push(new Float32Array(ev.inputBuffer.getChannelData(i)));}
       c.chunks.push(block);c.frames+=n;
     };
@@ -2728,10 +2739,7 @@ function exportTakePCM(take,choice){
     files.push({name:'spkfields_'+name+'.wav',data:encodeWAV(l,r,c.sr)});
   });
   if(!files.length){return;}
-  var url=URL.createObjectURL(buildZip(files)),a=document.createElement('a');
-  a.href=url;a.download='spkfields_take_'+take.id+'.zip';document.body.appendChild(a);a.click();a.remove();
-  setTimeout(function(){URL.revokeObjectURL(url);},10000);
-  setStatus('FAST CAPTURE — '+files.length+' WAV · '+((performance.now()-start)/1000).toFixed(2)+'s');
+  offerTakeDownload(buildZip(files),'spkfields_take_'+take.id+'.zip');
 }
 function startCaptureTake(){
   if(!audioCtx){initAudio();}
@@ -2740,10 +2748,10 @@ function startCaptureTake(){
   captureEngine.startTime=audioCtx.currentTime;
   captureEngine.events=[];
   captureEngine.initialState=captureScene();
-  if(!captureEngine.replaying){startTakePCM();}
+  if(!captureEngine.replaying){startTakeMaster();startTakePCM();}
   var btn=document.getElementById('btnRecTake');
   if(btn){btn.classList.add('active');btn.textContent='STOP TAKE';}
-  setStatus('REC SET — FAST PCM float32 (memoria limitada)');
+  setStatus(takeMaster?'REC SET · direct MIX 24-bit + short stems':'REC SET · direct MIX unavailable');
 }
 
 function stopCaptureTake(){
@@ -2756,6 +2764,7 @@ function stopCaptureTake(){
     events:captureEngine.events.slice(),
     initialState:captureEngine.initialState
   };
+  var master=closeTakeMaster();if(master)Object.defineProperty(take,'masterPCM',{value:master,writable:true,enumerable:false});
   var pcm=closeTakePCM();
   if(pcm){Object.defineProperty(take,'pcm',{value:pcm,writable:true,enumerable:false});}
   captureEngine.takes.push(take);
@@ -2763,7 +2772,7 @@ function stopCaptureTake(){
   if(btn){btn.classList.remove('active');btn.textContent='REC SET';}
   buildTakesList();
   updateTakesButton();
-  setStatus('Take '+take.id+' guardado — '+dur.toFixed(1)+'s, '+take.events.length+' eventos');
+  setStatus('Take '+take.id+' · '+dur.toFixed(1)+'s · '+(master?(master.truncated?'PARTIAL MIX retained':'DIRECT MIX ready'):'NO DIRECT MIX')+(pcm?' + stems':''));
 }
 
 function toggleCaptureTake(){
@@ -2841,16 +2850,16 @@ function buildTakesList(){
     var m=Math.floor(take.duration/60),s=Math.floor(take.duration%60);
     meta.textContent=(m>0?m+'m':'')+s+'s · '+take.events.length+'ev';
     var renderBtn=document.createElement('button');renderBtn.className='takeRender';
-    renderBtn.textContent=take.pcm?'FAST STEMS + MIX':'STEMS (DRY)';renderBtn.setAttribute('data-takeidx',i);
+    renderBtn.textContent=take.pcm?'STEMS + MIX':(take.masterPCM?'REPLAY STEMS (APPROX)':'REPLAY STEMS (APPROX)');renderBtn.setAttribute('data-takeidx',i);
     var delBtn=document.createElement('button');delBtn.className='takeDel';
     delBtn.textContent='x';delBtn.setAttribute('data-takedelidx',i);
-    row.appendChild(nm);row.appendChild(meta);if(take.pcm){var qb=document.createElement('button');qb.textContent='→ QUEUE';qb.addEventListener('click',function(){takePCMToQueue(take);});row.appendChild(qb);}row.appendChild(renderBtn);if(fastDryEligible(take)){var fast=document.createElement('button');fast.className='takeRender';fast.textContent='FAST DRY (TEST)';fast.addEventListener('click',function(ev){ev.stopPropagation();fastDryExport(take);});row.appendChild(fast);}row.appendChild(delBtn);
+    row.appendChild(nm);row.appendChild(meta);if(take.masterPCM){var mb=document.createElement('button');mb.className='takeRender';mb.textContent=take.masterPCM.truncated?'MIX WAV (PARTIAL)':'MIX WAV';mb.onclick=function(ev){ev.stopPropagation();exportTakeMaster(take);};row.appendChild(mb);}if(take.pcm){var qb=document.createElement('button');qb.textContent='→ QUEUE';qb.addEventListener('click',function(){takePCMToQueue(take);});row.appendChild(qb);}if(take.pcm||!take.masterPCM)row.appendChild(renderBtn);if(!take.masterPCM&&fastDryEligible(take)){var fast=document.createElement('button');fast.className='takeRender';fast.textContent='FAST DRY (TEST)';fast.addEventListener('click',function(ev){ev.stopPropagation();fastDryExport(take);});row.appendChild(fast);}row.appendChild(delBtn);
     list.appendChild(row);
   });
   list.onclick=function(ev){
     var t=ev.target;
     var ri=parseInt(t.getAttribute('data-takeidx'),10);
-    if(!isNaN(ri)){var take=captureEngine.takes[ri];if(take){if(take.pcm){exportTakePCM(take);}else{renderTake(take);}}return;}
+    if(!isNaN(ri)){var take=captureEngine.takes[ri];if(take){if(take.pcm){exportTakePCM(take);}else if(confirm('Reconstruct the performance? It takes the original duration and may sound different.')){renderTake(take);}}return;}
     var di=parseInt(t.getAttribute('data-takedelidx'),10);
     if(!isNaN(di)){captureEngine.takes.splice(di,1);buildTakesList();updateTakesButton();}
   };
@@ -3403,10 +3412,7 @@ async function fastDryExport(take){
       if(!selected[i]){return;}
       files.push({name:'spkfields_'+name+'_dry.wav',data:encodeWAV(out.getChannelData(i*2),out.getChannelData(i*2+1),sr)});
     });
-    var url=URL.createObjectURL(buildZip(files)),a=document.createElement('a');
-    a.href=url;a.download='spkfields_fast_dry.zip';document.body.appendChild(a);a.click();document.body.removeChild(a);
-    setTimeout(function(){URL.revokeObjectURL(url);},10000);
-    setStatus('FAST DRY — '+files.length+' stems; '+((performance.now()-started)/1000).toFixed(2)+'s; sin MIX');
+    offerTakeDownload(buildZip(files),'spkfields_fast_dry.zip');
   }catch(ex){setStatus('FAST DRY error: '+ex.message+' — usar STEMS (DRY)');}
   finally{_fastDryBusy=false;}
 }
@@ -3971,12 +3977,7 @@ function stopAndDownloadWAV(){
   if(!zipFiles.length){setStatus('WAV: nada capturado');return;}
   // Descarga única: ZIP (iOS bloquea descargas multiples)
   var zipBlob=buildZip(zipFiles);
-  var url=URL.createObjectURL(zipBlob);
-  var a=document.createElement('a');a.href=url;
-  a.download='spkfields_stems_'+ts+'.zip';
-  document.body.appendChild(a);a.click();document.body.removeChild(a);
-  setTimeout(function(){URL.revokeObjectURL(url);},5000);
-  setStatus(zipFiles.length+' stems (dry + master) en ZIP descargado — ver DEBUG > EXPORT TRACE');
+  offerTakeDownload(zipBlob,'spkfields_stems_'+ts+'.zip');
 }
 
 // ========================================
@@ -4173,7 +4174,7 @@ function dbgRenderRuntime(){
     if(materialPool[k]&&materialPool[k].buffer){loaded++;}
   });
   var h='';
-  h+=dbgRow('version','v3.2 capture preview · UX 3');
+  h+=dbgRow('version','v3.2 capture preview · UX 3 · direct REC');
   h+=dbgRow('viewport',window.innerWidth+' x '+window.innerHeight);
   h+=dbgRow('devicePixelRatio',window.devicePixelRatio||1);
   var acs=audioCtx?audioCtx.state:'null';
@@ -4282,7 +4283,7 @@ function dbgBuildReport(){
   var lines=[];
   lines.push('=== SPK_FieldsSet DEBUG REPORT ===');
   lines.push('ts: '+new Date().toISOString());
-  lines.push('version: v3.2 capture preview · UX 3');
+  lines.push('version: v3.2 capture preview · UX 3 · direct REC');
   lines.push('');
   lines.push('[ENV]');
   lines.push('userAgent: '+navigator.userAgent);
@@ -6074,9 +6075,11 @@ window.onload=function(){
     var bTP=document.getElementById("btnTakes");
     if(bTP){bTP.addEventListener("click",function(){
       var panel=document.getElementById("takesPanel");
-      var vis=panel.style.display!=="none";
+      if(!panel){return;}
+      var vis=window.getComputedStyle(panel).display!=="none";
       panel.style.display=vis?"none":"block";
       bTP.classList.toggle("open",!vis);
+      bTP.setAttribute("aria-expanded",String(!vis));
       if(!vis){buildTakesList();}
     });}
     var bQ=document.getElementById("btnQueue");
