@@ -87,9 +87,18 @@ test('PostgreSQL 17: concurrent capacity, retries, bootstrap rollback, expiry an
    const before=await snapshot(),beforeGrant=await grant(),beforeSettings=await settings();
    await c1.query(source('supabase/commercial-trial-20-days-20261226.sql'));
    assert.deepEqual(await snapshot(),before);assert.deepEqual(await grant(),beforeGrant);assert.deepEqual(await settings(),beforeSettings);
+   // The targeted rollback restores the prior function and terms only before any
+   // new entitlement or accepted terms. Constraint stays compatible, no data rewrites.
+   await c1.query(source('supabase/commercial-trial-20-days-rollback-20261226.sql'));
+   assert.equal((await c1.query("SELECT terms_version FROM cithela_private.cithela_selfservice_settings WHERE singleton")).rows[0].terms_version,'selfservice-trial-20261111');
+   assert.match((await c1.query("SELECT pg_get_functiondef('cithela_private.bootstrap_tenant(text,text)'::regprocedure) AS body")).rows[0].body,/interval '15 days'/);
+   assert.match((await c1.query("SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint WHERE conname='cithela_commercial_entitlements_trial_duration_check'")).rows[0].rule,/20 days/);
+   assert.deepEqual(await snapshot(),before);assert.deepEqual(await grant(),beforeGrant);assert.deepEqual(await settings(),beforeSettings);
+   await c1.query(source('supabase/commercial-trial-20-days-20261226.sql'));
    await cmd(c1,a,'configure',{enabled:true,daily_limit:20,active_limit:100,invitation_hours:24});
    assert.equal((await cmd(c1,fresh,'admit',{terms_version:'selfservice-trial-20261111'})).code,'terms_required');
    assert.equal((await cmd(c1,fresh,'admit',{terms_version:'selfservice-trial-20261226'})).code,'grant_ready');
+   await assert.rejects(c1.query(source('supabase/commercial-trial-20-days-rollback-20261226.sql')),/cithela_trial20_rollback_blocked/);await c1.query('ROLLBACK');
    for(const uid of [fresh,invite]){
     await c1.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[uid]);
     assert.equal((await c1.query("SELECT cithela_private.bootstrap_tenant('New twenty day workspace') out")).rows[0].out.code,'workspace_created');
@@ -99,6 +108,10 @@ test('PostgreSQL 17: concurrent capacity, retries, bootstrap rollback, expiry an
     assert.deepEqual((await c1.query("SELECT trial_started_at,trial_ends_at FROM cithela_private.cithela_commercial_entitlements WHERE owner_user_id=$1",[uid])).rows[0],{trial_started_at:e.trial_started_at,trial_ends_at:e.trial_ends_at});
    }
    assert.equal((await grant()).expires_at.toISOString(),beforeGrant.expires_at.toISOString());
+   const after=await snapshot();
+   await assert.rejects(c1.query(source('supabase/commercial-trial-20-days-rollback-20261226.sql')),/cithela_trial20_rollback_blocked/);await c1.query('ROLLBACK');
+   assert.deepEqual(await snapshot(),after);
+   assert.equal((await c1.query("SELECT terms_version FROM cithela_private.cithela_selfservice_settings WHERE singleton")).rows[0].terms_version,'selfservice-trial-20261226');
   });
   await t.test('public roles cannot invoke the privileged command or read the admission ledger',async()=>{for(const role of ['anon','authenticated']){const r=await c1.query("SELECT has_function_privilege($1,'public.cithela_selfservice_command(uuid,uuid,text,jsonb)','execute') fn,has_table_privilege($1,'cithela_private.cithela_selfservice_admissions','select') tbl",[role]);assert.equal(r.rows[0].fn,false);assert.equal(r.rows[0].tbl,false)}});
  }finally{clearInterval(keepalive);if(c1)await c1.end();if(c2)await c2.end();if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}

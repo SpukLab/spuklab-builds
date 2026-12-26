@@ -1,6 +1,8 @@
 -- Candidate for isolated PostgreSQL verification; do not apply to production from CI.
 -- Existing entitlements, invitation validity, payments and admission flags are not changed.
 BEGIN;
+SET LOCAL lock_timeout='5s';
+SET LOCAL statement_timeout='30s';
 ALTER TABLE cithela_private.cithela_commercial_entitlements
   DROP CONSTRAINT cithela_commercial_entitlements_trial_duration_check,
   ADD CONSTRAINT cithela_commercial_entitlements_trial_duration_check CHECK (
