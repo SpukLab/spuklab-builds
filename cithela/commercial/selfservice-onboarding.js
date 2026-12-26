@@ -15,6 +15,8 @@
  const accountRedirect=BASE+'alta-autoservicio.html'+(testMode?'?prueba=1':partnerRef?'?ref='+encodeURIComponent(partnerRef):'');
  let testRegistration=false,checkSerial=0,resumeSerial=0,identityRevision=0;
  let checking=true,availabilityCode=null;
+ const TRIAL_TERMS_VERSION='selfservice-trial-20261226';
+ const validOffer=data=>data?.ok===true&&data.code==='available'&&data.terms_version===TRIAL_TERMS_VERSION&&typeof data.sitekey==='string'&&!!data.sitekey;
  const identity=()=>session?.user?.id||session?.user?.email||null;
  const descriptions={capacity_reached:'Por ahora se completó el cupo de pruebas. Podés ingresar si ya tenés cuenta.',admissions_closed:'Las altas automáticas están cerradas por el momento.',captcha_rejected:'La comprobación de seguridad venció o no pudo verificarse. Intentá nuevamente.',captcha_unavailable:'No se pudo verificar la seguridad. Intentá nuevamente.',email_unverified:'Confirmá tu correo antes de continuar.',trial_already_used:'Esta cuenta ya utilizó una prueba. Ingresá a tu agenda para consultar la continuidad.',existing_invitation:'Ya tenés una invitación. Abrí el enlace recibido para continuar.',terms_required:'Las condiciones se actualizaron. Volvé a comprobar la disponibilidad y revisalas.',admission_unavailable:'No se pudo autorizar la prueba. Intentá más adelante.',server_unavailable:'El servicio no respondió. Intentá nuevamente.'};
  function message(text){$('status').textContent=text;$('account-status').textContent=session?.user?.email_confirmed_at?'':text}
@@ -93,11 +95,11 @@
    const data=await res.json();
    if(!current())return;
    availabilityCode=data.code;
-   if(res.ok&&data.ok&&data.code==='available'&&typeof data.terms_version==='string'&&typeof data.sitekey==='string'&&data.sitekey){available=data;$('availability').textContent='Hay cupo disponible. Se comprobará nuevamente al activar la prueba.'}
-   else $('availability').textContent=descriptions[data.code]||'Las altas automáticas no están disponibles. Podés consultar por WhatsApp.';
+   if(res.ok&&validOffer(data)){available=data;$('availability').textContent='Hay cupo disponible. Se comprobará nuevamente al activar la prueba.'}
+   else $('availability').textContent=data.code==='available'?descriptions.terms_required:(descriptions[data.code]||'Las altas automáticas no están disponibles. Podés consultar por WhatsApp.');
   }catch{if(!current())return;$('availability').textContent='No pudimos comprobar disponibilidad. Podés reintentar o consultar por WhatsApp.'}
   if(!available&&session?.user?.email_confirmed_at){
-   try{const data=await invoke('test_status');if(!current())return;if(data.code==='available'){available=data;$('availability').textContent='Prueba controlada autorizada para tu correo. Las altas públicas siguen cerradas.'}}catch{}
+   try{const data=await invoke('test_status');if(!current())return;if(validOffer(data)){available=data;$('availability').textContent='Prueba controlada autorizada para tu correo. Las altas públicas siguen cerradas.'}else if(data.code==='available'){$('availability').textContent=descriptions.terms_required;}}catch{}
   }
   if(testMode&&!session){
    let cfg;try{cfg=await window.CithelaAuthCaptcha.config()}catch{}
