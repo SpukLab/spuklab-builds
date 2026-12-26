@@ -19,7 +19,7 @@ SELECT cron.schedule('cithela-calendar-pilot-sync','* * * * *',$job$
   SELECT 1 FROM cithela_private.cithela_google_calendar_connections c
   JOIN cithela_private.cithela_google_calendar_jobs j ON j.connection_id=c.id
   WHERE c.tenant_id='00000000-0000-0000-0000-000000000000'::uuid
-  AND c.resource_id='7d101093-8946-418a-a324-ae9ed4b5cf'::uuid
+  AND c.resource_id='00000000-0000-0000-0000-000000000000'::uuid
   AND c.actor_id='00000000-0000-0000-0000-000000000000'::uuid
   AND c.state='active' AND c.sync_enabled
   AND j.next_attempt_at<=clock_timestamp()
