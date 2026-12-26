@@ -69,7 +69,7 @@ test("la consola separa tarifas contractuales de pacientes y no envía WhatsApp"
 });
 test("enrutado de Edge conduce módulos solo al RPC separado",()=>{
  const code=read("edge/cithela-commercial-admin/index.ts");
- assert.match(code,/modules=\['modules_read','modules_set'\]\.includes\(action\)/);
+ assert.match(code,/modules=\['modules_read','modules_set','modules_toggle'\]\.includes\(action\)/);
  assert.match(code,/cithela_package_admin_command/);
 });
 
@@ -134,4 +134,27 @@ test("administración distingue autorización y disponibilidad operativa",()=>{
  assert.match(status(h,{state:"active"},{can_book:false},now),/no tiene acceso efectivo/);
  assert.match(status(q,{state:"active"},account,now),/Requiere habilitación técnica/);
  assert.match(status(h,{state:"pilot"},account,now),/Verificá el enlace/);
+});
+
+test("switch only accepts verified platform administrator, scoped boolean operation, no price or expiry",async()=>{
+ const payload={tenant_id:admin,code:"presupuestos",enabled:true,dental_enabled:true,expected_version:0};
+ let executed=0;const ctx={...setup(),execute:async(actor,action,body)=>{executed++;assert.equal(actor,admin);assert.equal(action,"modules_toggle");assert.deepEqual(body,payload);return {ok:true,code:"module_saved"}}};
+ assert.equal((await handleCithelaCommercialAdmin(request("modules_toggle",payload),ctx)).status,200);
+ assert.equal((await handleCithelaCommercialAdmin(request("modules_toggle",payload),setup(user))).status,403);
+ for(const invalid of [{...payload,expires_at:null},{...payload,quoted_minor:0},{...payload,code:"sms"},{...payload,code:"salud"},{...payload,enabled:false},{...payload,expected_version:-1},{...payload,enabled:"true"},{...payload,dental_enabled:null}]){
+  assert.equal((await handleCithelaCommercialAdmin(request("modules_toggle",invalid),ctx)).status,400);
+ }
+ assert.equal(executed,1);
+});
+test("admin switch submits only selected tenant, module and revision; dental explicit and stale state handled by server",async()=>{
+ const html=read("comercial-admin.html");
+ const start=html.indexOf("async function saveSelectedModuleSwitch(){"),end=html.indexOf("$('package-toggle').addEventListener",start);
+ assert.ok(start>0&&end>start);assert.match(html,/id="package-toggle"[^>]*|role="switch" id="package-toggle"/);
+ const fixture={module_switch:true,accounts:[{tenant_id:admin,name:"Clínica ficticia",can_book:true},{tenant_id:user,name:"Otro",can_book:true}],catalog:[{code:"presupuestos",label:"Presupuestos",available:true}],grants:[{tenant_id:admin,code:"presupuestos",version:7}]};
+ const nodes={"package-tenant":{value:admin},"package-code":{value:"presupuestos"},"package-toggle":{checked:true},"package-dental":{checked:true},"package-toggle-save":{disabled:false}};
+ const calls=[],messages=[];
+ const save=runInNewContext(html.slice(start,end)+"\nsaveSelectedModuleSwitch",{moduleLoading:false,moduleSnapshot:fixture,$:id=>nodes[id],window:{confirm:()=>true},call:async(a,p)=>calls.push([a,JSON.parse(JSON.stringify(p))]),loadModules:async()=>{},packageSay:(m)=>messages.push(m)});
+ await save();assert.deepEqual(calls,[["modules_toggle",{tenant_id:admin,code:"presupuestos",enabled:true,dental_enabled:true,expected_version:7}]]);
+ nodes["package-toggle"].checked=false;await save();assert.equal(calls[1][1].dental_enabled,false);
+ nodes["package-toggle"].checked=true;fixture.accounts[0].can_book=false;await save();assert.equal(calls.length,2);assert.match(messages.at(-1),/vigentes/);
 });
