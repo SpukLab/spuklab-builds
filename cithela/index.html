@@ -631,7 +631,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 </style>
 <style>
 /* Workspace tools: share link remains discoverable when public bookings are disabled. */
-.professional-quick-actions[hidden],.cithela-locale-quick[hidden],#cfg-section-resources[hidden]{display:none!important}
+.professional-quick-actions[hidden],.cithela-locale-quick[hidden],#cfg-section-resources[hidden],#cfg-resource-calendar-link[hidden]{display:none!important}
 .professional-nav-actions{display:flex;align-items:center;justify-content:flex-end;gap:11px;flex:none;min-width:0}
 .professional-quick-actions{display:block;padding:7px 16px;min-width:0}
 .professional-quick-actions .cithela-top-share{margin:0;min-width:0}
@@ -667,7 +667,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 .patient-header-actions{display:flex;align-items:center;gap:9px;flex:none}
 @media(max-width:420px){#screen-patient-cloud nav .pill{display:none}.patient-header-actions{gap:5px}.cithela-patient-locale button{min-width:31px}}
 </style>
-<script src="./ui-locale.js?v=20261220-calendar"></script>
+<script src="./ui-locale.js?v=20261226-resource-calendar"></script>
 </head>
 <body>
 
@@ -1212,6 +1212,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
       <button class="btn-main" onclick="addResource()">Agregar recurso</button>
       </div>
       <div id="cfg-resource-list" style="margin-top:14px;"></div>
+      <button class="btn-main soft" id="cfg-resource-calendar-link" type="button" hidden style="margin-top:10px;" onclick="openResourceCalendarIntegration()">Ver integración con Google Calendar</button>
     </div>
 
     </details>
@@ -1241,7 +1242,7 @@ textarea.inp[id^="cloud-wa-note-"]{min-height:112px;line-height:1.5;padding:12px
 <details class="cithela-config-group" id="cfg-section-calendar" hidden>
  <summary>Google Calendar<span aria-hidden="true">⌄</span></summary>
  <div class="form-card" style="margin-bottom:14px;">
-  <p class="contact-note">Conectá un calendario independiente para CITHELA. Solo se sincronizarán horarios y el título genérico del turno, sin datos personales ni clínicos. No se consultará tu calendario personal.</p>
+  <p class="contact-note">Disponible únicamente para cuentas autorizadas en la prueba de integración. Se usa un calendario independiente de CITHELA: solo horarios y títulos genéricos, sin datos personales ni clínicos. No se consulta tu calendario personal.</p>
   <p class="contact-note" id="calendar-connection-note" role="status" aria-live="polite">Integración en prueba piloto.</p>
   <button class="btn-main soft" type="button" onclick="loadCalendarConnections()">Consultar conexión</button>
   <div id="calendar-connection-list" style="margin-top:10px;"></div>
@@ -4839,10 +4840,18 @@ function renderCalendarIntegration(active,s){
  const key=visible?s.userId+'|'+s.tenant.id:'';
  if(key!==calendarUiKey){calendarUiKey=key;calendarUiSerial++;calendarUiBusy=false;$('calendar-connection-list').replaceChildren();$('calendar-connection-note').textContent='Integración en prueba piloto.';if(!visible)panel.open=false}
  panel.hidden=heading.hidden=!visible;
+ const resourceLink=$('cfg-resource-calendar-link');if(resourceLink)resourceLink.hidden=!visible;
  const pending=window.CithelaCalendarReturn;
  $('calendar-complete').hidden=!(visible&&pending&&!pending.denied&&pending.state&&pending.code);
  if(visible&&pending?.denied){$('calendar-connection-note').textContent='No se autorizó Google. Podés volver a intentar cuando venza la solicitud anterior.';delete window.CithelaCalendarReturn}
  if(visible&&pending&&!pending.denied&&pending.state&&pending.code){$('calendar-connection-note').textContent='Volviste de Google. Confirmá la conexión desde tu cuenta profesional.'}
+}
+function openResourceCalendarIntegration(){
+ const panel=$('cfg-section-calendar');
+ if(!calendarUiKey||!panel||panel.hidden)return;
+ panel.open=true;
+ const summary=panel.querySelector('summary');summary?.focus({preventScroll:true});
+ panel.scrollIntoView({block:'start',behavior:'smooth'});
 }
 async function loadCalendarConnections(){
  if(calendarUiBusy||!calendarUiKey)return;
@@ -8404,7 +8413,7 @@ if(resourceGroup){
 }
 const editor=$('cfg-resource-local-editor');if(editor)editor.style.display=cloud?'none':'block';
 if(cloud){
-  el.innerHTML='<p class="contact-note">Recursos disponibles en esta agenda. Durante el piloto se muestran en modo consulta; no se agregan recursos nuevos desde esta pantalla.</p>'+
+  el.innerHTML='<p class="contact-note">Los cambios de profesionales o espacios de atención no están disponibles desde aquí.</p>'+
     list.map(r=>`<div class="block-row"><div class="block-main">
       <div class="block-title">${escHtml(r.name)}</div>
       <div class="block-meta">Agenda independiente</div>
@@ -8418,7 +8427,7 @@ el.innerHTML=list.map(r=>`<div class="block-row">
 fillResourceSelect('nt-resource');fillResourceSelect('pac-resource');
 }
 function addResource(){
-if(professionalCloudReady()){toast('El catálogo cloud está en modo solo lectura');return;}
+if(professionalCloudReady()){toast('No se pueden agregar agendas desde esta pantalla.');return;}
 const nombre=$('cfg-resource-name').value.trim();if(!nombre){toast('Ingresá un nombre');return;}
 if(resources().some(r=>r.nombre.toLowerCase()===nombre.toLowerCase())){toast('Ese recurso ya existe');return;}
 const resource={id:'R'+Date.now(),nombre,creado:new Date().toISOString()};
@@ -8426,7 +8435,7 @@ DB.sr([...resources(),resource]);recordEvent('resource_added',{resourceId:resour
 $('cfg-resource-name').value='';renderResourcesConfig();toast('Recurso agregado ✓');
 }
 function removeResource(id){
-if(professionalCloudReady()){toast('El catálogo cloud está en modo solo lectura');return;}
+if(professionalCloudReady()){toast('No se pueden quitar agendas desde esta pantalla.');return;}
 const list=resources();if(list.length<=1){toast('Debe quedar al menos un recurso');return;}
 const r=list.find(x=>x.id===id);if(!r)return;
 if(DB.t().some(t=>isOpenAppointment(t)&&appointmentResourceId(t)===id)){toast('Ese recurso tiene turnos activos');return;}
