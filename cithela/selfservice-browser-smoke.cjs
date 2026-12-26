@@ -20,12 +20,12 @@ function server(){
   });
  });
 }
-async function setup(browser,origin,{width=390,authorized=true,existing=false,testMode=true}={}){
+async function setup(browser,origin,{width=390,authorized=true,existing=false,testMode=true,termsVersion='selfservice-trial-20261226'}={}){
  const page=await browser.newPage({viewport:{width,height:844}});
  const errors=[],navigations=[];
  page.on("pageerror",err=>errors.push(err.message));
  const apiOrigin="https://mcqknmqhtmihegmifuka.supabase.co";
- await page.addInitScript(({authorized,existing})=>{
+ await page.addInitScript(({authorized,existing,termsVersion})=>{
   const calls=[];
   const verified={user:{id:"fixture-qa",email:"qa@invalid.example",email_confirmed_at:"2026-12-12T00:00:00Z"}};
   let session=existing?verified:null;
@@ -40,13 +40,13 @@ async function setup(browser,origin,{width=390,authorized=true,existing=false,te
   const functions={invoke:async(_name,{body})=>{
    calls.push([body.action,body.payload]);
    if(body.action==="resume")return {data:existing?{ok:true,code:"workspace_exists"}:{ok:false,code:"no_pending_admission"}};
-   if(body.action==="test_status")return {data:authorized?{ok:true,code:"available",terms_version:"selfservice-trial-20261111",sitekey:"fixture-sitekey"}:{ok:false,code:"admissions_closed"}};
+   if(body.action==="test_status")return {data:authorized?{ok:true,code:"available",terms_version:termsVersion,sitekey:"fixture-sitekey"}:{ok:false,code:"admissions_closed"}};
    if(body.action==="admit")return {data:authorized&&session?{ok:true,code:"grant_ready"}:{ok:false,code:"admissions_closed"}};
    return {data:{ok:false,code:"unsupported"}};
   }};
   window.supabase={createClient:()=>({auth,functions})};
   window.CithelaAuthCaptcha={wrap(){},config:async()=>({required:true,sitekey:"fixture-sitekey"}),token:async()=>{calls.push(["captcha"]);return "fixture-captcha"}};
- },{authorized,existing});
+ },{authorized,existing,termsVersion});
  await page.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.origin===origin){
@@ -94,6 +94,7 @@ async function main(){
      await page.waitForFunction(()=>!document.getElementById("activate").disabled);
      assert.equal(await page.locator("#account-card").isVisible(),false);
      assert.equal(await page.locator("#progress-trial").getAttribute("aria-current"),"step");
+     assert.match(await page.locator("#trial-terms").textContent(),/20 días sin tarjeta/);
      await page.locator("#activate").click();
      assert.equal(await page.evaluate(()=>window.__qaCalls.some(c=>c[0]==="admit")),false);
      await page.locator("#accept-terms").check();
@@ -110,6 +111,17 @@ async function main(){
     assert.equal(await closed.page.locator("#create").isDisabled(),true);
     assert.equal(await closed.page.locator("#login").isDisabled(),false);
     await closed.page.close();
+    const stale=await setup(browser,origin,{termsVersion:"selfservice-trial-20261111"});
+    await stale.page.waitForFunction(()=>!document.getElementById("create").disabled);
+    await stale.page.locator("#email").fill("qa@invalid.example");
+    await stale.page.locator("#email-code-panel summary").click();
+    await stale.page.locator("#email-code").fill("123456");
+    await stale.page.locator("#verify-email-code").click();
+    await stale.page.locator("#connected:visible").waitFor();
+    await stale.page.waitForFunction(()=>document.getElementById("availability").textContent.includes("condiciones se actualizaron"));
+    assert.equal(await stale.page.locator("#activate").isDisabled(),true);
+    assert.equal(await stale.page.evaluate(()=>window.__qaCalls.some(c=>c[0]==="admit")),false);
+    await stale.page.close();
     const existing=await setup(browser,origin,{existing:true,testMode:false});
     await existing.page.locator("#continue:visible").waitFor();
     assert.equal(await existing.page.locator("#trial-terms").isVisible(),false);
