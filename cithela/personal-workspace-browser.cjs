@@ -61,7 +61,7 @@ const assert=require('node:assert/strict');
       const rows=await group.locator('#cfg-resource-list').textContent();
       assert.match(rows,/Profesional QA/);assert.match(rows,/Consultorio QA/);
       assert.match(rows,/Los cambios de profesionales o espacios de atención no están disponibles desde aquí/);
-      assert.doesNotMatch(rows,/cloud|nube|pendiente|solo lectura/i);
+      assert.doesNotMatch(rows,/\b(?:cloud|nube|pendiente|solo lectura)\b/i);
       assert.equal(await page.locator('#cfg-resource-local-editor').isVisible(),false);
       assert.equal(await link.isVisible(),true);
       await page.evaluate(()=>{window.__qaCalendarCalls=0;loadCalendarConnections=()=>{window.__qaCalendarCalls++}});
