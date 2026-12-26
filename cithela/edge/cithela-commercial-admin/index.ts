@@ -31,7 +31,7 @@ Deno.serve(async(request:Request)=>{
     async execute(actorId:string,action:string,payload:unknown){
       if(!client)throw Error('console_disabled');
       const booking=['booking_read','booking_save','booking_timezone'].includes(action);
-      const modules=['modules_read','modules_set'].includes(action);
+      const modules=['modules_read','modules_set','modules_toggle'].includes(action);
       const partners=['partners_list','partners_invite','partners_revoke'].includes(action);
       const commissions=['partner_commissions_list','partner_commissions_record','partner_commissions_settle','partner_commissions_reverse'].includes(action);
       const command=commissions?'cithela_partner_manual_command':partners?'cithela_partner_admin_command':modules?'cithela_package_admin_command':
