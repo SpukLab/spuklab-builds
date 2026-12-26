@@ -135,6 +135,14 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
   <label for="package-code">Paquete o módulo</label><select id="package-code"></select>
   <p id="package-detail" class="hint"></p>
   <p id="package-effective-status" class="hint" role="status" aria-live="polite"></p>
+  <div id="package-switch-panel" hidden>
+   <p class="hint">Habilitación por cuenta: dura mientras el acceso comercial esté vigente. No genera cobros ni elimina datos al deshabilitar.</p>
+   <label><input type="checkbox" role="switch" id="package-toggle"> Habilitar esta función</label>
+   <label id="package-dental-row" hidden><input type="checkbox" id="package-dental"> Incluir cobertura odontológica en Presupuestos (autorización explícita)</label>
+   <p id="package-switch-note" class="hint"></p>
+   <button type="button" id="package-toggle-save">Guardar habilitación</button>
+  </div>
+  <div id="package-legacy-form">
   <div class="cards" style="margin:0">
    <div>
     <label for="package-state">Estado de autorización</label>
@@ -151,6 +159,7 @@ footer{padding:27px 0 50px;color:#607970;font-size:.75rem}
   <label for="package-note">Nota interna breve</label>
   <textarea id="package-note" maxlength="240" placeholder="Ej. Solicitud de prueba odontológica, pendiente de validar privacidad y funcionamiento"></textarea>
   <div class="actions"><button type="button" id="package-save">Guardar configuración de esta cuenta</button></div>
+  </div>
   <p class="message" id="package-status" role="status" aria-live="polite">Consultando módulos de la cuenta…</p>
   <p class="hint">El estado de paquetes es independiente de la caducidad de la cuenta y de los turnos. No existe borrado automático ni envío masivo de WhatsApp.</p>
  </section>
@@ -407,7 +416,7 @@ function packageAuthorizationStatus(info,grant,account,now=Date.now()){
  if(!['pilot','active'].includes(grant.state))return 'Estado de autorización no reconocido.';
  if(grant.expires_at&&(!Number.isFinite(Date.parse(grant.expires_at))||Date.parse(grant.expires_at)<=now))return 'Autorización vencida.';
  if(account?.can_book!==true)return 'Autorización vigente, pero la cuenta no tiene acceso efectivo a la agenda.';
- if(info.code==='presupuestos')return 'Autorización vigente. Requiere habilitación técnica y prueba del módulo antes de ofrecerlo.';
+ if(info.code==='presupuestos')return account?.quote_technical_enabled===true?'Habilitado. Verificá el módulo desde la cuenta profesional.':'Autorización vigente. Requiere habilitación técnica y prueba del módulo antes de ofrecerlo.';
  if(info.code==='salud')return 'Autorización vigente. Verificá el enlace de reservas y las tarifas desde la cuenta profesional.';
  return 'Autorización vigente. No acredita una prueba operativa del módulo.';
 }
@@ -418,6 +427,17 @@ function presentSelectedPackage(){
  if(!info){$('package-effective-status').textContent='';return;}
  const account=moduleSnapshot?.accounts?.find(x=>x.tenant_id===t);
  $('package-effective-status').textContent=packageAuthorizationStatus(info,grant,account);
+ const useSwitch=moduleSnapshot?.module_switch===true&&['salud','presupuestos'].includes(code);
+ $('package-switch-panel').hidden=!useSwitch;
+ $('package-legacy-form').hidden=useSwitch;
+ const activeGrant=!!grant&&['pilot','active'].includes(grant.state)&&(!grant.expires_at||Date.parse(grant.expires_at)>Date.now());
+ $('package-toggle').checked=activeGrant&&(code!=='presupuestos'||account?.quote_technical_enabled===true);
+ $('package-dental-row').hidden=code!=='presupuestos';
+ $('package-dental').checked=code==='presupuestos'&&$('package-toggle').checked&&account?.quote_dental_enabled===true;
+ $('package-dental').disabled=!$('package-toggle').checked;
+ $('package-toggle-save').disabled=!useSwitch||!t;
+ $('package-switch-note').textContent=grant?.expires_at?'Vigencia independiente anterior: '+formatDay(grant.expires_at)+'. Al guardar el switch dejará de tener fecha propia.':'No hay vencimiento individual del módulo.';
+ if(!info.available||account?.can_book!==true)$('package-switch-note').textContent+=' Sólo se puede deshabilitar hasta que la cuenta y el catálogo estén vigentes.';
  $('package-detail').textContent=info.summary+' · '+(info.available?'Catálogo disponible para autorización individual':'En preparación: solo se puede registrar una solicitud.');
  $('package-state').value=grant?.state||'requested';
  $('package-expiry').value=grant?.expires_at?.slice(0,10)||'';
@@ -496,6 +516,7 @@ function renderExpiryNotices(){
 async function saveSelectedModule(){
  if(moduleLoading||!moduleSnapshot)return;
  const tenantId=$('package-tenant').value,code=$('package-code').value;
+ if(moduleSnapshot.module_switch===true&&['salud','presupuestos'].includes(code))return;
  const tenant=moduleSnapshot.accounts.find(t=>t.tenant_id===tenantId);
  const metadata=moduleSnapshot.catalog.find(x=>x.code===code);
  if(!tenant||!metadata)return;
@@ -529,6 +550,30 @@ async function saveSelectedModule(){
  }catch(e){packageSay(e.message,true);}
  finally{$('package-save').disabled=false;}
 }
+async function saveSelectedModuleSwitch(){
+ if(moduleLoading||!moduleSnapshot||moduleSnapshot.module_switch!==true)return;
+ const tenantId=$('package-tenant').value,code=$('package-code').value;
+ const tenant=moduleSnapshot.accounts.find(t=>t.tenant_id===tenantId);
+ const metadata=moduleSnapshot.catalog.find(x=>x.code===code);
+ if(!tenant||!metadata||!['salud','presupuestos'].includes(code))return;
+ const enabled=$('package-toggle').checked===true;
+ const dental_enabled=enabled&&code==='presupuestos'&&$('package-dental').checked===true;
+ if(enabled&&(!metadata.available||tenant.can_book!==true)){
+  packageSay('Para habilitar, el catálogo y el acceso comercial deben estar vigentes.',true);return;
+ }
+ const previous=moduleSnapshot.grants.find(g=>g.tenant_id===tenantId&&g.code===code);
+ const payload={tenant_id:tenantId,code,enabled,dental_enabled,expected_version:previous?.version||0};
+ if(!window.confirm((enabled?'¿Habilitar ':'¿Deshabilitar ')+metadata.label+' para '+tenant.name+'? '+(dental_enabled?'Incluye autorización odontológica. ':'')+'No cambia el acceso comercial, no genera cobros y no elimina datos.'))return;
+ $('package-toggle-save').disabled=true;
+ try{
+  await call('modules_toggle',payload);
+  await loadModules();
+  packageSay('Habilitación guardada y auditada. Sin cambios de cobro ni datos.');
+ }catch(e){packageSay(e.message,true);}
+ finally{$('package-toggle-save').disabled=false;}
+}
+$('package-toggle').addEventListener('change',()=>{if(!$('package-toggle').checked)$('package-dental').checked=false;$('package-dental').disabled=!$('package-toggle').checked;});
+$('package-toggle-save').addEventListener('click',saveSelectedModuleSwitch);
 $('package-tenant').addEventListener('change',presentSelectedPackage);
 $('package-code').addEventListener('change',presentSelectedPackage);
 $('package-save').addEventListener('click',saveSelectedModule);
