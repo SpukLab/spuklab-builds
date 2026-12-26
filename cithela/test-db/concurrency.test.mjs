@@ -75,6 +75,31 @@ test('PostgreSQL 17: concurrent capacity, retries, bootstrap rollback, expiry an
    await c1.query("UPDATE cithela_private.cithela_pilot_invites SET issued_at=issued_at-interval '3 days',expires_at=expires_at-interval '3 days' WHERE email=$1",['qa-two@invalid.example']);
    assert.equal((await cmd(c1,qa2,'test_status')).code,'admissions_closed');assert.equal((await cmd(c1,qa2,'admit',{terms_version:'selfservice-trial-20261111'})).code,'admissions_closed');
   });
+  await t.test('20-day candidate preserves existing seven/fifteen-day entitlements and invitation expiry, then applies to new self-service and invited tenants',async()=>{
+   const old='88888888-8888-4888-8888-888888888888',fresh='99999999-9999-4999-8999-999999999999',invite='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+   await c1.query('INSERT INTO auth.users VALUES($1,$2,now()),($3,$4,now()),($5,$6,now())',[old,'old-seven@invalid.example',fresh,'twenty@invalid.example',invite,'invited-twenty@invalid.example']);
+   const historic=(await c1.query("INSERT INTO public.cithela_tenants(display_name,timezone) VALUES('Historic seven days','America/Argentina/Buenos_Aires') RETURNING id")).rows[0].id;
+   await c1.query("INSERT INTO cithela_private.cithela_commercial_entitlements(tenant_id,owner_user_id,status,terms_version,trial_started_at,trial_ends_at) VALUES($1,$2,'trialing','historic-seven',now()-interval '8 days',now()-interval '1 day')",[historic,old]);
+   await c1.query("INSERT INTO cithela_private.cithela_onboarding_grants(user_id,terms_version,reason,expires_at) VALUES($1,'pilot-supervised-20261106','pilot_invite',now()+interval '1 day')",[invite]);
+   const snapshot=async()=> (await c1.query("SELECT tenant_id,owner_user_id,status,terms_version,trial_started_at,trial_ends_at,current_period_end,provider,provider_subscription_id FROM cithela_private.cithela_commercial_entitlements ORDER BY tenant_id")).rows;
+   const grant=async()=> (await c1.query("SELECT terms_version,reason,expires_at,approved_at,consumed_at FROM cithela_private.cithela_onboarding_grants WHERE user_id=$1",[invite])).rows[0];
+   const settings=async()=> (await c1.query("SELECT enabled,daily_limit,active_limit,invitation_hours FROM cithela_private.cithela_selfservice_settings WHERE singleton")).rows[0];
+   const before=await snapshot(),beforeGrant=await grant(),beforeSettings=await settings();
+   await c1.query(source('supabase/commercial-trial-20-days-20261226.sql'));
+   assert.deepEqual(await snapshot(),before);assert.deepEqual(await grant(),beforeGrant);assert.deepEqual(await settings(),beforeSettings);
+   await cmd(c1,a,'configure',{enabled:true,daily_limit:20,active_limit:100,invitation_hours:24});
+   assert.equal((await cmd(c1,fresh,'admit',{terms_version:'selfservice-trial-20261111'})).code,'terms_required');
+   assert.equal((await cmd(c1,fresh,'admit',{terms_version:'selfservice-trial-20261226'})).code,'grant_ready');
+   for(const uid of [fresh,invite]){
+    await c1.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[uid]);
+    assert.equal((await c1.query("SELECT cithela_private.bootstrap_tenant('New twenty day workspace') out")).rows[0].out.code,'workspace_created');
+    const e=(await c1.query("SELECT trial_started_at,trial_ends_at,trial_ends_at=trial_started_at+interval '20 days' AS exact, provider, provider_subscription_id,status FROM cithela_private.cithela_commercial_entitlements WHERE owner_user_id=$1",[uid])).rows[0];
+    assert.equal(e.exact,true);assert.equal(e.status,'trialing');assert.equal(e.provider,null);assert.equal(e.provider_subscription_id,null);
+    assert.equal((await c1.query("SELECT cithela_private.bootstrap_tenant('Retry') out")).rows[0].out.code,'workspace_exists');
+    assert.deepEqual((await c1.query("SELECT trial_started_at,trial_ends_at FROM cithela_private.cithela_commercial_entitlements WHERE owner_user_id=$1",[uid])).rows[0],{trial_started_at:e.trial_started_at,trial_ends_at:e.trial_ends_at});
+   }
+   assert.equal((await grant()).expires_at.toISOString(),beforeGrant.expires_at.toISOString());
+  });
   await t.test('public roles cannot invoke the privileged command or read the admission ledger',async()=>{for(const role of ['anon','authenticated']){const r=await c1.query("SELECT has_function_privilege($1,'public.cithela_selfservice_command(uuid,uuid,text,jsonb)','execute') fn,has_table_privilege($1,'cithela_private.cithela_selfservice_admissions','select') tbl",[role]);assert.equal(r.rows[0].fn,false);assert.equal(r.rows[0].tbl,false)}});
  }finally{clearInterval(keepalive);if(c1)await c1.end();if(c2)await c2.end();if(db.process?.exitCode!==null)db.process=undefined;await db.stop().catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });
