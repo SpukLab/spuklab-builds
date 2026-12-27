@@ -257,3 +257,10 @@ test('grouped Cloud patient record translates generated headings without changin
  assert.match(html,/function cloudGroupPersonAppointments\(/);
  assert.match(html,/data-no-translate[^>]*>\$\{name\}/);
 });
+
+
+test('additional schedules and Calendar information are localized',()=>{
+ const {ui}=setup();ui.set('en');
+ assert.equal(ui.translate('Ver integración con Google Calendar'),'View Google Calendar integration');
+ assert.equal(ui.translate('Los cambios de profesionales o espacios de atención no están disponibles desde aquí.'),'Changes to professionals or appointment spaces are not available here.');
+});
