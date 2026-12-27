@@ -13,6 +13,7 @@
  const sourceText=new WeakMap();
  const renderedText=new WeakMap();
  const sourceAttrs=new WeakMap();
+ for(const [source,target] of [["Ver integración con Google Calendar","View Google Calendar integration"],["Disponible únicamente para cuentas autorizadas en la prueba de integración. Se usa un calendario independiente de CITHELA: solo horarios y títulos genéricos, sin datos personales ni clínicos. No se consulta tu calendario personal.","Available only to accounts authorized for the integration test. A separate CITHELA calendar is used: times and generic titles only, without personal or clinical data. Your personal calendar is not accessed."],["Los cambios de profesionales o espacios de atención no están disponibles desde aquí.","Changes to professionals or appointment spaces are not available here."],["No se pueden agregar agendas desde esta pantalla.","Schedules cannot be added from this screen."],["No se pueden quitar agendas desde esta pantalla.","Schedules cannot be removed from this screen."]])translations.set(source,target);
  const skipSelector='script,style,textarea,pre,code,[contenteditable],[data-no-translate],.patient-appointment-card .aitem-name,.patient-cloud-identity,.agenda-overview-person-name,.person-name,.cloud-person-name,.pname,.aitem-name,.cloud-wa-item-snippet,.cloud-wa-message-quote,.cloud-wa-reply-text,#patient-cloud-identity';
  const controlledAttrs=['placeholder','aria-label','title'];
  const key='cithela.ui.language.v1';
