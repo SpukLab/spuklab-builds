@@ -13,7 +13,7 @@ CREATE TABLE public.cithela_people(id uuid PRIMARY KEY,tenant_id uuid REFERENCES
 CREATE TABLE public.cithela_public_booking_settings(tenant_id uuid PRIMARY KEY,enabled boolean);
 CREATE TABLE public.cithela_operational_events(tenant_id uuid,actor_user_id uuid,event_type text,entity_type text,entity_id uuid,payload jsonb);
 CREATE TABLE cithela_private.cithela_commercial_entitlements(tenant_id uuid PRIMARY KEY,status text);
-CREATE FUNCTION cithela_private.commercial_entitlement_snapshot(p_tenant_id uuid,p_check_at timestamptz DEFAULT statement_timestamp()) RETURNS jsonb LANGUAGE SQL STABLE AS $$SELECT jsonb_build_object('can_book',can_book,'status',CASE WHEN can_book THEN 'complimentary' ELSE 'trial_expired' END) FROM public.cithela_tenants WHERE id=p_tenant_id$$;
+CREATE FUNCTION cithela_private.commercial_entitlement_snapshot(p_tenant_id uuid,p_check_at timestamptz DEFAULT statement_timestamp()) RETURNS jsonb LANGUAGE SQL STABLE AS $$SELECT jsonb_build_object('can_book',t.can_book,'status',CASE WHEN t.can_book THEN coalesce(e.status,'legacy') ELSE 'trial_expired' END) FROM public.cithela_tenants t LEFT JOIN cithela_private.cithela_commercial_entitlements e ON e.tenant_id=t.id WHERE t.id=p_tenant_id$$;
 INSERT INTO auth.users VALUES('${admin}',now()),('${owner}',now()),('${other}',now());
 INSERT INTO public.cithela_tenants(id,display_name,can_book) VALUES('${t1}','Clinic fixture',true),('${t2}','Other',true),('${t3}','Expired',false);
 INSERT INTO cithela_private.cithela_commercial_entitlements VALUES('${t1}','trialing'),('${t2}','legacy'),('${t3}','trialing');
@@ -29,6 +29,17 @@ test('PostgreSQL 17: individual module switch retains commercial boundaries and 
   await c.query(fixture);await c.query(source('supabase/cithela_account_packages_20261117.sql'));await c.query(source('supabase/cithela_quotes_v1.sql'));
   const health=source('supabase/cithela_health_rates_live_20261117.sql').match(/create or replace function cithela_private\.cithela_health_ready[\s\S]*?\$function\$;/)[0];await c.query(health);
   await c.query("UPDATE cithela_private.cithela_package_catalog SET available=true WHERE code IN ('salud','presupuestos')");
+  // A commercial trial by itself must not grant clinical data access, even if the
+  // add-on exists in the catalogue. The fixture has no grants or enablements yet.
+  assert.equal((await c.query("SELECT cithela_private.cithela_health_ready($1) ready",[t1])).rows[0].ready,false);
+  await c.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[owner]);await c.query("SET ROLE authenticated");
+  const trial=(await c.query("SELECT public.cithela_professional_packages($1) result",[t1])).rows[0].result;
+  assert.equal(trial.account_status,'trialing');assert.equal(trial.can_book,'true');
+  assert.deepEqual(trial.modules.map(m=>m.code).sort(),['presupuestos','salud','sms','taxes']);
+  assert.ok(trial.modules.every(m=>m.state==='disabled'&&m.usable!==true));
+  assert.equal((await c.query("SELECT public.cithela_professional_packages($1) result",[t2])).rows[0].result.code,'forbidden');
+  assert.equal((await c.query("SELECT public.cithela_quote_command($1,'trial-no-grant','settings.get','{}'::jsonb) result",[t1])).rows[0].result.code,'feature_disabled');
+  await c.query("RESET ROLE");
   await c.query("INSERT INTO cithela_private.cithela_tenant_package_access(tenant_id,code,state,expires_at,quoted_minor,quoted_currency,note,updated_by) VALUES($1,'presupuestos','pilot',now()-interval '1 day',150000,'ARS','reference only',$2)",[t1,admin]);
   const grants=async()=> (await c.query("SELECT * FROM cithela_private.cithela_tenant_package_access ORDER BY tenant_id,code")).rows;
   const initial=await grants();await c.query(source('supabase/cithela_module_switch_20261226.sql'));assert.deepEqual(await grants(),initial);
