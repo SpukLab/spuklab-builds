@@ -414,3 +414,23 @@ test('online booking settings have a direct owner/admin entry and task-oriented 
  assert.match(html,/const canManage=allowed&&\['owner','admin'\]\.includes\(s\.membership\?\.role\);cfgLink\.hidden=!canManage/);
  assert.match(html,/qr\.textContent=\['owner','admin'\]\.includes\(s\.membership\?\.role\)\?'QR y ajustes':'Ver QR'/);
 });
+
+
+test('additional schedules use task language and link to the existing owner-only Calendar integration',()=>{
+ const section=slice('id="cfg-section-resources"','id="cfg-section-reminders"');
+ assert.match(section,/id="cfg-resource-calendar-link" type="button" hidden/);
+ assert.match(section,/Ver integración con Google Calendar/);
+ assert.match(html,/const visible=!!\(active&&s\?\.tenant\?\.id&&s\.userId&&s\.membership\?\.role==='owner'\)/);
+ assert.match(html,/resourceLink\.hidden=!visible/);
+ const shortcut=slice('function openResourceCalendarIntegration(){','async function loadCalendarConnections(){');
+ assert.match(shortcut,/if\(!calendarUiKey\|\|!panel\|\|panel\.hidden\)return/);
+ assert.match(shortcut,/panel\.open=true/);
+ assert.doesNotMatch(shortcut,/calendarConnectionCommand|loadCalendarConnections\(|startCalendarConnection|sync_once/);
+ const resources=slice('function renderResourcesConfig(){','function canManageCloudBlocks(){');
+ assert.match(resources,/Los cambios de profesionales o espacios de atención no están disponibles desde aquí/);
+ assert.doesNotMatch(resources,/catálogo cloud|Agenda independiente · nube|Recursos cloud/);
+ assert.match(resources,/resourceGroup\.hidden=cloud&&list\.length<=1/);
+ assert.match(resources,/editor\.style\.display=cloud\?'none':'block'/);
+ assert.match(resources,/addResource\(\)/);
+ assert.match(resources,/removeResource\(id\)/);
+});

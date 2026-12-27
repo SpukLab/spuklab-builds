@@ -44,7 +44,11 @@ function setup({from='2026-12-24',through='2027-01-04',
         });
       }
     },
-    Date,Intl,
+    // Fixed fixture clock: the December 2026 test dates must remain future dates.
+    Date:class FixtureDate extends Date {
+      constructor(...args){if(args.length)super(...args);else super('2026-11-23T12:00:00.000Z');}
+      static now(){return Date.parse('2026-11-23T12:00:00.000Z');}
+    },Intl,
     professionalCloudReady:()=>true,
     cloudAppointmentViews:()=>{if(appointmentsError)throw Error('stale_appointment_record');return appointments;},
     canManageCloudBlocks:()=>role==='owner'||role==='admin',

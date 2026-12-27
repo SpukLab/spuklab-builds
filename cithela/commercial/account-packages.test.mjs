@@ -158,3 +158,18 @@ test("admin switch submits only selected tenant, module and revision; dental exp
  nodes["package-toggle"].checked=false;await save();assert.equal(calls[1][1].dental_enabled,false);
  nodes["package-toggle"].checked=true;fixture.accounts[0].can_book=false;await save();assert.equal(calls.length,2);assert.match(messages.at(-1),/vigentes/);
 });
+
+
+test("20-day commercial trial never auto-grants unvalidated add-ons, or changes legacy entitlements",()=>{
+ const trial=read("supabase/commercial-trial-20-days-20261226.sql");
+ const bootstrap=trial.slice(trial.indexOf("CREATE OR REPLACE FUNCTION"),trial.indexOf("ALTER TABLE cithela_private.cithela_selfservice_settings"));
+ assert.match(bootstrap,/INSERT INTO cithela_private\.cithela_commercial_entitlements/);
+ assert.match(bootstrap,/interval '20 days'/);
+ assert.doesNotMatch(bootstrap,/cithela_tenant_package_access|cithela_quote_enablements|commercial_price|charge_now/);
+ const packs=read("supabase/cithela_account_packages_20261117.sql");
+ assert.match(packs,/c\.available and g\.state in \('pilot','active'\)/);
+ assert.match(packs,/g\.expires_at is null or g\.expires_at>statement_timestamp\(\)/);
+ const quote=read("supabase/cithela_quotes_v1.sql"),health=read("supabase/cithela_health_rates_live_20261117.sql");
+ assert.match(quote,/cithela_quote_enablements e/);assert.match(quote,/c\.code='presupuestos' and c\.available=true/);
+ assert.match(health,/cithela_health_ready/);assert.match(health,/a\.tenant_id=p_tenant_id and a\.state in \('pilot','active'\)/);
+});
