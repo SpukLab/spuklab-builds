@@ -27,6 +27,8 @@ const server=http.createServer((req,res)=>{
   try{
     for(const width of [320,390,768,1280]){
       const page=await browser.newPage({viewport:{width,height:900}});
+      // The historical date fixtures must remain future dates regardless of CI run time.
+      await page.clock.setFixedTime(new Date('2026-11-23T12:00:00.000Z'));
       const errors=[];
       page.on('pageerror',e=>errors.push(String(e)));
       page.on('dialog',async dialog=>dialog.accept());
